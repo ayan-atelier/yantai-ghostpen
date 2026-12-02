@@ -1,0 +1,725 @@
+/* ==========================================================================
+   砚台 · 替笔 (yantai-ghostpen)
+   严格遵循《砚台全系酒馆插件 UI 与交互设计规范》与 SillyTavern 伴侣标准：
+   - 6 大 SmartTheme 语义令牌无痕寄生 + 高可读实底混合兜底（透明美化下亦不透字）；
+   - 零彩色 Emoji，1.5px 线性 SVG；
+   - 可自由拖动浮窗（支持视觉视口安全钳制 + 一键折叠 peek 正文）；
+   - 桌面与移动端（<768px / TauriTavern）单手友好，iOS 输入框防缩放（16px）。
+   ========================================================================== */
+
+#yt-gp-trigger,
+#yt-gp-sheet,
+#yt-gp-ext-drawer {
+  --yt-gp-surface-raw: var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.94));
+  --yt-gp-surface: color-mix(in srgb, var(--yt-gp-surface-raw) 90%, var(--SmartThemeChatTintColor, #16161a));
+  --yt-gp-card: color-mix(in srgb, var(--SmartThemeChatTintColor, rgba(128, 128, 128, 0.12)) 76%, transparent);
+  --yt-gp-ink: var(--SmartThemeBodyColor, #ece8df);
+  --yt-gp-muted: color-mix(in srgb, var(--yt-gp-ink) 58%, transparent);
+  --yt-gp-line: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+  --yt-gp-accent: var(--SmartThemeUnderlineColor, var(--SmartThemeQuoteColor, #d4b98c));
+  --yt-gp-accent-soft: color-mix(in srgb, var(--yt-gp-accent) 15%, transparent);
+  --yt-gp-ok: #4ec994;
+  --yt-gp-warn: #e0af68;
+  --yt-gp-err: #f07178;
+}
+
+/* 输入框右侧触发按钮（yt- 前缀避开伴侣底栏收纳；z-index: 8 避开伴侣发图微标遮挡） */
+#yt-gp-trigger.yt-gp-trigger {
+  position: relative;
+  z-index: 8;
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 40px);
+  height: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 40px);
+  min-width: 32px;
+  padding: 0;
+  margin: 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--yt-gp-ink);
+  opacity: 0.76;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+#yt-gp-trigger.yt-gp-trigger svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  pointer-events: none;
+}
+
+#yt-gp-trigger.yt-gp-trigger:hover,
+#yt-gp-trigger.yt-gp-trigger:focus-visible {
+  opacity: 1;
+  color: var(--yt-gp-accent);
+  background: var(--yt-gp-accent-soft);
+  outline: none;
+}
+
+#yt-gp-trigger.yt-gp-trigger.is-open {
+  opacity: 1;
+  color: var(--yt-gp-accent);
+  background: var(--yt-gp-accent-soft);
+}
+
+#yt-gp-trigger.yt-gp-trigger.is-loading svg {
+  animation: yt-gp-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes yt-gp-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+/* 可拖动悬浮窗（z-index: 3065 位于伴侣顶栏/浮球/下拉工作台之上，模态弹窗与吐司之下） */
+#yt-gp-sheet.yt-gp-sheet {
+  position: fixed;
+  z-index: 3065;
+  left: 12px;
+  top: 80px;
+  width: min(640px, calc(100vw - 16px));
+  max-height: min(68dvh, 540px);
+  display: flex;
+  flex-direction: column;
+  background: var(--yt-gp-surface);
+  color: var(--yt-gp-ink);
+  border: 1px solid var(--yt-gp-line);
+  border-top: 2px solid var(--yt-gp-accent);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transform: translate3d(0, 6px, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+  font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
+  font-size: 13px;
+  line-height: 1.55;
+  box-sizing: border-box;
+  isolation: isolate;
+}
+
+#yt-gp-sheet.yt-gp-sheet[hidden] {
+  display: none !important;
+}
+
+#yt-gp-sheet.yt-gp-sheet * {
+  box-sizing: border-box;
+}
+
+#yt-gp-sheet.yt-gp-sheet.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+#yt-gp-sheet.yt-gp-sheet.is-dragging {
+  transition: none !important;
+  border-color: var(--yt-gp-accent);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.44);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 移动端性能模式同步卸除大浮层毛玻璃并保证高可读底色 */
+body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--yt-gp-surface-raw) 96%, #141418);
+}
+
+/* 折叠态：仅保留纤薄可拖动标题条，方便完整查看背后剧情正文 */
+#yt-gp-sheet.yt-gp-sheet.is-collapsed .yt-gp-hint-bar,
+#yt-gp-sheet.yt-gp-sheet.is-collapsed .yt-gp-body,
+#yt-gp-sheet.yt-gp-sheet.is-collapsed .yt-gp-foot {
+  display: none !important;
+}
+
+#yt-gp-sheet.yt-gp-sheet.is-collapsed .yt-gp-head {
+  border-bottom: none;
+}
+
+/* 顶部单行栏（整栏左侧可按住拖动，右侧按钮区正常点击） */
+.yt-gp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 9px;
+  border-bottom: 1px solid var(--yt-gp-line);
+  flex-shrink: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#yt-gp-sheet.is-dragging .yt-gp-head {
+  cursor: grabbing;
+}
+
+.yt-gp-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.yt-gp-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--yt-gp-muted);
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.yt-gp-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--yt-gp-accent);
+  flex-shrink: 0;
+}
+
+.yt-gp-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--yt-gp-ink);
+  white-space: nowrap;
+}
+
+.yt-gp-sample-meta {
+  font-size: 11.5px;
+  color: var(--yt-gp-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-gp-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  cursor: default;
+  touch-action: manipulation;
+}
+
+/* 通用轻量按钮与胶囊 */
+.yt-gp-btn,
+.yt-gp-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--yt-gp-line);
+  background: transparent;
+  color: var(--yt-gp-ink);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.yt-gp-btn svg,
+.yt-gp-pill svg,
+.yt-gp-card-op svg {
+  display: block;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.yt-gp-pill {
+  border-radius: 999px;
+  padding: 0 10px;
+}
+
+.yt-gp-btn:hover,
+.yt-gp-pill:hover {
+  border-color: var(--yt-gp-accent);
+  color: var(--yt-gp-accent);
+}
+
+.yt-gp-btn.is-active,
+.yt-gp-pill.is-active {
+  border-color: var(--yt-gp-accent);
+  background: var(--yt-gp-accent-soft);
+  color: var(--yt-gp-accent);
+}
+
+.yt-gp-btn.is-primary {
+  border-color: var(--yt-gp-accent);
+  background: var(--yt-gp-accent-soft);
+  color: var(--yt-gp-accent);
+  font-weight: 500;
+}
+
+.yt-gp-btn.is-icon {
+  width: 28px;
+  padding: 0;
+}
+
+.yt-gp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 方向留言 / 递小纸条输入行 */
+.yt-gp-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--yt-gp-line);
+  flex-shrink: 0;
+}
+
+.yt-gp-hint-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--yt-gp-line);
+  background: var(--yt-gp-card);
+  color: var(--yt-gp-ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.yt-gp-hint-input::placeholder {
+  color: var(--yt-gp-muted);
+}
+
+.yt-gp-hint-input:focus {
+  border-color: var(--yt-gp-accent);
+}
+
+.yt-gp-hint-bar .yt-gp-btn {
+  height: 34px;
+  padding: 0 12px;
+}
+
+/* 主体滚动区 */
+.yt-gp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 11px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--yt-gp-line) transparent;
+}
+
+.yt-gp-body::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.yt-gp-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.yt-gp-body::-webkit-scrollbar-thumb {
+  background: var(--yt-gp-line);
+  border-radius: 999px;
+}
+
+/* 候选卡片列表 */
+.yt-gp-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.yt-gp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--yt-gp-line);
+  background: var(--yt-gp-card);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.yt-gp-card:hover {
+  border-color: var(--yt-gp-accent);
+}
+
+.yt-gp-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.yt-gp-card-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--yt-gp-accent-soft);
+  color: var(--yt-gp-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+.yt-gp-card-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yt-gp-card-op {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--yt-gp-line);
+  background: transparent;
+  color: var(--yt-gp-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.yt-gp-card-op:hover {
+  border-color: var(--yt-gp-accent);
+  color: var(--yt-gp-accent);
+}
+
+.yt-gp-card-op.is-send {
+  color: var(--yt-gp-accent);
+  border-color: color-mix(in srgb, var(--yt-gp-accent) 45%, transparent);
+}
+
+.yt-gp-card-text {
+  margin: 0;
+  color: var(--yt-gp-ink);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 待命态 / 加载态 / 错误态 */
+.yt-gp-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 10px;
+  color: var(--yt-gp-muted);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.yt-gp-state.is-error {
+  color: var(--yt-gp-err);
+}
+
+.yt-gp-state-sub {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.yt-gp-skeleton-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.yt-gp-skeleton {
+  height: 56px;
+  border-radius: 8px;
+  border: 1px solid var(--yt-gp-line);
+  background: linear-gradient(
+    90deg,
+    var(--yt-gp-card) 25%,
+    color-mix(in srgb, var(--yt-gp-accent) 10%, var(--yt-gp-card)) 50%,
+    var(--yt-gp-card) 75%
+  );
+  background-size: 200% 100%;
+  animation: yt-gp-shimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes yt-gp-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* 底部微状态栏 */
+.yt-gp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-top: 1px solid var(--yt-gp-line);
+  font-size: 11.5px;
+  color: var(--yt-gp-muted);
+  flex-shrink: 0;
+}
+
+.yt-gp-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yt-gp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--yt-gp-ok);
+  flex-shrink: 0;
+}
+
+.yt-gp-dot.is-warn { background: var(--yt-gp-warn); }
+.yt-gp-dot.is-err { background: var(--yt-gp-err); }
+
+.yt-gp-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--yt-gp-muted);
+  white-space: nowrap;
+}
+
+.yt-gp-check-inline input {
+  margin: 0;
+  accent-color: var(--yt-gp-accent);
+}
+
+/* 设置页（严格按 90 / 9 / 1 分层折叠在同一浮窗内） */
+.yt-gp-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.yt-gp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--yt-gp-line);
+}
+
+.yt-gp-sec:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.yt-gp-sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--yt-gp-ink);
+  letter-spacing: 0.03em;
+}
+
+.yt-gp-sec-sub {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--yt-gp-muted);
+}
+
+.yt-gp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.yt-gp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 136px;
+}
+
+.yt-gp-field label {
+  font-size: 11.5px;
+  color: var(--yt-gp-muted);
+}
+
+.yt-gp-input,
+.yt-gp-select,
+.yt-gp-textarea {
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--yt-gp-line);
+  background: var(--yt-gp-card);
+  color: var(--yt-gp-ink);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.yt-gp-input,
+.yt-gp-select {
+  height: 33px;
+}
+
+.yt-gp-textarea {
+  min-height: 78px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.yt-gp-input:focus,
+.yt-gp-select:focus,
+.yt-gp-textarea:focus {
+  border-color: var(--yt-gp-accent);
+}
+
+.yt-gp-aux-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--yt-gp-line);
+  background: var(--yt-gp-card);
+  font-size: 12px;
+}
+
+.yt-gp-adv-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--yt-gp-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.yt-gp-adv-toggle:hover {
+  color: var(--yt-gp-accent);
+}
+
+/* 酒馆扩展面板内的轻量入口条 */
+#yt-gp-ext-drawer .yt-gp-ext-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 4px;
+  font-size: 12.5px;
+}
+
+/* 移动端适配（< 768px · 单手好点 + 16px 防 iOS Safari 放大） */
+@media (max-width: 768px) {
+  #yt-gp-trigger.yt-gp-trigger {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+  }
+
+  #yt-gp-sheet.yt-gp-sheet {
+    border-radius: 10px;
+  }
+
+  .yt-gp-head {
+    padding: 8px 8px 8px 7px;
+    gap: 6px;
+  }
+
+  .yt-gp-sample-meta {
+    font-size: 11px;
+  }
+
+  .yt-gp-hint-input,
+  .yt-gp-input,
+  .yt-gp-select,
+  .yt-gp-textarea {
+    font-size: 16px;
+  }
+
+  .yt-gp-hint-bar .yt-gp-btn {
+    height: 36px;
+    padding: 0 13px;
+  }
+
+  .yt-gp-card {
+    padding: 11px 12px;
+  }
+
+  .yt-gp-card-text {
+    font-size: 14.5px;
+    line-height: 1.65;
+  }
+
+  .yt-gp-btn,
+  .yt-gp-pill {
+    height: 30px;
+  }
+
+  .yt-gp-btn.is-icon {
+    width: 30px;
+  }
+
+  .yt-gp-card-op {
+    height: 28px;
+    padding: 0 10px;
+  }
+}

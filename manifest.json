@@ -1,0 +1,18 @@
+{
+  "display_name": "砚台 · 替笔",
+  "loading_order": 36,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "砚台",
+  "version": "1.0.1",
+  "homePage": "https://github.com/ayan-atelier/yantai-ghostpen",
+  "minimum_client_version": "1.14.0",
+  "auto_update": true,
+  "hooks": {
+    "enable": "onEnable",
+    "disable": "onDisable"
+  },
+  "description": "根据当前上下文与玩家本人的历史输入语感，模仿玩家口吻一键拟写下一段 RP 回复（支持可拖动浮窗边看正文边挑、先写方向再生成、3 条分支候选与单条直填，原生接入 SillyTavern 伴侣副 API 通道、主 API 或独立接口）。"
+}

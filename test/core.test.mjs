@@ -1,0 +1,377 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_SETTINGS,
+  analyzeUserStyle,
+  buildGhostpenMessages,
+  clampSheetPosition,
+  collectRecentStoryContext,
+  collectUserStyleSamples,
+  computeSheetPosition,
+  normalizeSettings,
+  parseCandidates,
+  stripHtmlAndStatus,
+} from '../core.js';
+
+test('stripHtmlAndStatus extracts <prose> cleanly and strips status/thinking', () => {
+  const raw = `<think>内部推理</think><content><wa_sky>天气28度</wa_sky><prose>院门外雨丝斜斜打在青砖上。\n\n他没急着抬头。</prose><szt_card><div>状态栏</div></szt_card><shuyan_recap>提要</shuyan_recap></content>`;
+  assert.equal(stripHtmlAndStatus(raw), '院门外雨丝斜斜打在青砖上。\n\n他没急着抬头。');
+
+  const rawNoProse = `<style>.x{color:red}</style><div>窗外起风了。</div><details><summary>账本</summary>隐秘内容</details><p>他把茶推近半寸。</p>`;
+  assert.equal(stripHtmlAndStatus(rawNoProse), '窗外起风了。\n他把茶推近半寸。');
+});
+
+test('collectUserStyleSamples skips commands/OOC and supplements pinned samples on new chats', () => {
+  const chat = [
+    { is_user: false, mes: '开场白' },
+    { is_user: true, mes: '/echo test' },
+    { is_user: true, mes: '$写个番外' },
+    { is_user: true, mes: '（OOC：换一下语气）' },
+    { is_user: true, mes: '（翻了个白眼，往椅子里一缩）行吧，那你先说清楚，昨晚那碗药到底谁端走的。' },
+  ];
+  const res = collectUserStyleSamples(chat, {
+    userSampleCount: 10,
+    pinnedSamples: '（心里暗骂一句老狐狸）嘴上还挺客气，其实早算好了吧。\n---\n我可没答应啊，少顺杆往上爬。',
+  });
+  assert.equal(res.chatSampleCount, 1);
+  assert.equal(res.pinnedUsed, 2);
+  assert.equal(res.samples.length, 3);
+  assert.ok(res.samples[2].includes('昨晚那碗药'));
+});
+
+test('analyzeUserStyle detects parenthesis habit and quote-less dialogue', () => {
+  const samples = [
+    '（往后退了半步，心里直犯嘀咕）大姐这话说的，我哪敢啊。',
+    '（抬眼瞄了他一眼，假装没听懂）嗯，挺好的，那我就先回屋歇着了？',
+    '（撇撇嘴，把茶盏推远一点）少来这套，明知我不想去。',
+  ];
+  const profile = analyzeUserStyle(samples);
+  assert.ok(profile.summary.includes('中文全角括号（）'));
+  assert.ok(profile.summary.includes('不套双引号'));
+});
+
+test('buildGhostpenMessages embeds samples, recent context, and optional hint', () => {
+  const chat = [
+    { is_user: false, name: '沈清嘉', mes: '<content><prose>她微微偏过头，看着你手里凉透的茶。</prose></content>' },
+    { is_user: true, name: '清砚', mes: '（懒得跟她绕弯子）茶凉了，再换一盏吧。' },
+    { is_user: false, name: '沈清嘉', mes: '<content><prose>廊下骤然响起一阵急促的敲门声，门外传来淮安的声音。</prose></content>' },
+  ];
+  const built = buildGhostpenMessages({
+    chat,
+    userName: '清砚',
+    charName: '沈清嘉',
+    userPersona: '清醒爱吐槽的客人',
+    settings: DEFAULT_SETTINGS,
+    hint: '装晕赖着不开门',
+    mode: 'multi',
+  });
+  assert.equal(built.messages.length, 2);
+  assert.ok(built.messages[1].content.includes('<user_style_samples count="1">'));
+  assert.ok(built.messages[1].content.includes('装晕赖着不开门'));
+  assert.ok(built.messages[1].content.includes('急促的敲门声'));
+  assert.equal(built.meta.contextCount, 3);
+});
+
+test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback numbered list, and single mode', () => {
+  const jsonReply = `<think>先想三条</think>\n\`\`\`json\n[{"label":"顺势接戏","text":"（顺手把茶杯放回桌上）行啊，那你去开。"},{"label":"拉扯试探","text":"外头谁呀，这么急？"},{"label":"换个路数","text":"（往椅背一靠）突然有点头晕，大姐替我挡一下呗。"}]\n\`\`\``;
+  const parsed = parseCandidates(jsonReply, 'multi');
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].label, '顺势接戏');
+  assert.ok(parsed[2].text.includes('突然有点头晕'));
+
+  const numberedFallback = `1. 【顺势接戏】那行，我先回屋了。\n2. 【嘴硬反呛】你管我去哪儿呢。`;
+  const parsedFallback = parseCandidates(numberedFallback, 'multi');
+  assert.equal(parsedFallback.length, 2);
+  assert.equal(parsedFallback[1].label, '嘴硬反呛');
+
+  const single = parseCandidates('<think>ok</think><prose>（皱眉看他一眼）少拿这套糊弄我。</prose>', 'single');
+  assert.equal(single.length, 1);
+  assert.equal(single[0].text, '（皱眉看他一眼）少拿这套糊弄我。');
+});
+
+test('normalizeSettings clamps bounds safely and defaults autoGenerateOnOpen to false', () => {
+  assert.equal(DEFAULT_SETTINGS.autoGenerateOnOpen, false);
+  const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad' });
+  assert.equal(s.userSampleCount, 24);
+  assert.equal(s.recentContextTurns, 2);
+  assert.equal(s.temperature, 1.5);
+  assert.equal(s.apiMode, 'st_mate_aux');
+  assert.equal(s.autoGenerateOnOpen, false);
+  assert.equal(normalizeSettings({ autoGenerateOnOpen: true }).autoGenerateOnOpen, true);
+});
+
+test('collectRecentStoryContext trims oversized older messages while preserving latest hook', () => {
+  const longOld = '甲'.repeat(1800);
+  const longLatest = `${'乙'.repeat(2600)}结尾关键钩子句`;
+  const ctx = collectRecentStoryContext([
+    { is_user: false, name: '角色', mes: longOld },
+    { is_user: false, name: '角色', mes: longLatest },
+  ], 4);
+  assert.equal(ctx.length, 2);
+  assert.ok(ctx[0].text.length < 1000);
+  assert.ok(ctx[1].text.endsWith('结尾关键钩子句'));
+});
+
+test('clampSheetPosition keeps sheet inside mobile visualViewport even under keyboard shrink', () => {
+  const res = clampSheetPosition({
+    x: 420,
+    y: 760,
+    sheetWidth: 380,
+    sheetHeight: 300,
+    viewport: { left: 0, top: 0, width: 390, height: 420 },
+    margin: 6,
+    safeTop: 8,
+    safeBottom: 8,
+  });
+  assert.equal(res.width, 378);
+  assert.equal(res.x, 6);
+  assert.ok(res.y >= 8 && res.y <= 112);
+});
+
+test('computeSheetPosition anchors above composer by default and preserves clamped custom drag position', () => {
+  const anchored = computeSheetPosition({
+    viewport: { left: 0, top: 0, width: 1280, height: 800 },
+    sheetHeight: 300,
+    anchorRect: { top: 730, height: 52 },
+    sheldRect: { left: 260, width: 760 },
+    savedPos: { x: 0, y: 0, custom: false },
+    isMobile: false,
+  });
+  assert.equal(anchored.width, 640);
+  assert.equal(anchored.x, 320); // centered in #sheld (260 + 760/2 - 640/2)
+  assert.equal(anchored.y, 420); // 730 - 300 - 10
+
+  const dragged = computeSheetPosition({
+    viewport: { left: 0, top: 0, width: 390, height: 844 },
+    sheetHeight: 320,
+    anchorRect: { top: 770, height: 52 },
+    savedPos: { x: 10, y: 24, custom: true },
+    isMobile: true,
+    margin: 6,
+  });
+  assert.equal(dragged.x, 6);
+  assert.equal(dragged.y, 24);
+  assert.equal(dragged.width, 378);
+});
+
+test('mobile tap opens sheet once without auto-generating, drag moves sheet, and outside chat clicks keep sheet open', async () => {
+  const byId = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+
+  function addL(map, type, fn) {
+    if (!map.has(type)) map.set(type, new Set());
+    map.get(type).add(fn);
+  }
+  function remL(map, type, fn) {
+    map.get(type)?.delete(fn);
+  }
+  function emit(map, type, evt) {
+    for (const fn of [...(map.get(type) || [])]) fn(evt);
+  }
+
+  function makeEl(tag, id = '') {
+    const listeners = new Map();
+    const classSet = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: '',
+      value: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      style: {},
+      dataset: {},
+      attributes: {},
+      children: [],
+      parentElement: null,
+      offsetHeight: 280,
+      get className() { return [...classSet].join(' '); },
+      set className(v) {
+        classSet.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach(c => classSet.add(c));
+      },
+      classList: {
+        add: (...a) => a.forEach(c => classSet.add(c)),
+        remove: (...a) => a.forEach(c => classSet.delete(c)),
+        toggle: (c, f) => (f === undefined ? (classSet.has(c) ? classSet.delete(c) : classSet.add(c)) : (f ? classSet.add(c) : classSet.delete(c))),
+        contains: c => classSet.has(c),
+      },
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(v) {
+        this._innerHTML = String(v);
+        if (this.id === 'yt-gp-sheet' && !this._partsBuilt) {
+          this._partsBuilt = true;
+          const head = makeEl('div'); head.className = 'yt-gp-head';
+          const hintBar = makeEl('div'); hintBar.className = 'yt-gp-hint-bar';
+          const hintInput = makeEl('input'); hintInput.className = 'yt-gp-hint-input';
+          const goBtn = makeEl('button'); goBtn.dataset.gpAct = 'regen';
+          hintBar.appendChild(hintInput);
+          hintBar.appendChild(goBtn);
+          const body = makeEl('div'); body.className = 'yt-gp-body';
+          const foot = makeEl('div'); foot.className = 'yt-gp-foot';
+          this.appendChild(head);
+          this.appendChild(hintBar);
+          this.appendChild(body);
+          this.appendChild(foot);
+        }
+      },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return this.attributes[k] ?? null; },
+      addEventListener(type, fn) { addL(listeners, type, fn); },
+      removeEventListener(type, fn) { remL(listeners, type, fn); },
+      dispatchEvent(evt) {
+        evt.target ??= this;
+        emit(listeners, evt.type, evt);
+      },
+      closest(sel) {
+        if (sel.includes('.yt-gp-head-actions') && classSet.has('yt-gp-head-actions')) return this;
+        if (sel.includes('button') && this.tagName === 'BUTTON') return this;
+        return this.parentElement?.closest?.(sel) || null;
+      },
+      contains(node) {
+        if (node === this) return true;
+        return this.children.some(c => c.contains(node));
+      },
+      querySelector(sel) {
+        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+        for (const c of this.children) {
+          if (cls && c.classList.contains(cls)) return c;
+          if (sel === '[data-gp-act="regen"]' && c.dataset.gpAct === 'regen') return c;
+          const deep = c.querySelector(sel);
+          if (deep) return deep;
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() {
+        return {
+          left: parseFloat(this.style.left) || 12,
+          top: parseFloat(this.style.top) || 400,
+          width: parseFloat(this.style.width) || 378,
+          height: this.offsetHeight || 280,
+        };
+      },
+      setPointerCapture() {},
+      appendChild(c) { c.parentElement = this; this.children.push(c); if (c.id) byId.set(c.id, c); return c; },
+      insertBefore(c, ref) {
+        c.parentElement = this;
+        const i = this.children.indexOf(ref);
+        if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c);
+        if (c.id) byId.set(c.id, c);
+        return c;
+      },
+      prepend(c) { c.parentElement = this; this.children.unshift(c); if (c.id) byId.set(c.id, c); },
+      remove() {
+        if (this.parentElement) {
+          const i = this.parentElement.children.indexOf(this);
+          if (i >= 0) this.parentElement.children.splice(i, 1);
+          this.parentElement = null;
+        }
+        if (this.id) byId.delete(this.id);
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  const body = makeEl('body');
+  const sendForm = makeEl('div', 'send_form');
+  sendForm.getBoundingClientRect = () => ({ left: 0, top: 770, width: 390, height: 54 });
+  const rightSend = makeEl('div', 'rightSendForm');
+  const sendBut = makeEl('div', 'send_but');
+  const ext2 = makeEl('div', 'extensions_settings2');
+  rightSend.appendChild(sendBut);
+  sendForm.appendChild(rightSend);
+  body.appendChild(sendForm);
+  body.appendChild(ext2);
+
+  let auxCallCount = 0;
+  const controlKey = Symbol.for('yantai.control.registry.v1');
+  globalThis[controlKey] = {
+    version: 1,
+    modules: new Map([['st-mate', {
+      inspectAuxChannel: () => ({ available: true, model: 'flash-lite' }),
+      requestAuxCompletion: async () => {
+        auxCallCount += 1;
+        return { ok: true, cleanText: '[{"label":"顺势接戏","text":"行吧，那先这样。"}]' };
+      },
+    }]]),
+  };
+
+  globalThis.PointerEvent = class PointerEvent {};
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 844,
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: 390, height: 844, addEventListener() {}, removeEventListener() {} },
+    addEventListener: (t, fn) => addL(winListeners, t, fn),
+    removeEventListener: (t, fn) => remL(winListeners, t, fn),
+  };
+  globalThis.document = {
+    readyState: 'complete',
+    body,
+    documentElement: { clientWidth: 390, clientHeight: 844 },
+    activeElement: null,
+    getElementById: id => byId.get(id) || null,
+    createElement: tag => makeEl(tag),
+    querySelector: () => null,
+    addEventListener: (t, fn) => addL(docListeners, t, fn),
+    removeEventListener: (t, fn) => remL(docListeners, t, fn),
+  };
+  globalThis.jQuery = fn => fn();
+  globalThis.SillyTavern = {
+    getContext: () => ({
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      chat: [{ is_user: false, name: '对方', mes: '今晚风很大。' }],
+      name1: '清砚',
+      name2: '对方',
+      eventSource: { on() {}, removeListener() {} },
+      eventTypes: { CHAT_CHANGED: 'c', MESSAGE_RECEIVED: 'r', MESSAGE_SENT: 's', APP_READY: 'a' },
+    }),
+  };
+
+  const mod = await import(`../index.js?t=${Date.now()}`);
+  const trigger = byId.get('yt-gp-trigger');
+  const sheet = byId.get('yt-gp-sheet');
+  assert.ok(trigger, 'trigger mounted');
+  assert.ok(sheet, 'sheet mounted');
+  assert.equal(sheet.hidden, true);
+
+  // 1. Mobile touch tap (pointerdown + pointerup + delayed synthetic click) opens ONCE without auto-generating
+  const noop = () => {};
+  trigger.dispatchEvent({ type: 'pointerdown', pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 330, clientY: 790, stopPropagation: noop, preventDefault: noop });
+  trigger.dispatchEvent({ type: 'pointerup', pointerId: 1, pointerType: 'touch', clientX: 331, clientY: 792, stopPropagation: noop, preventDefault: noop });
+  trigger.dispatchEvent({ type: 'click', stopPropagation: noop, preventDefault: noop });
+
+  assert.equal(sheet.hidden, false, 'sheet stays open after mobile touch + synthetic click');
+  assert.equal(sheet.classList.contains('is-open'), true);
+  assert.equal(auxCallCount, 0, 'opening does NOT auto-generate by default');
+
+  // 2. Clicking outside (e.g. reading/scrolling chat) does NOT close sheet
+  emit(docListeners, 'click', { target: body });
+  assert.equal(sheet.hidden, false, 'outside click keeps floating sheet open for reading chat');
+
+  // 3. Dragging header moves sheet to custom position
+  const head = sheet.querySelector('.yt-gp-head');
+  const beforeTop = parseFloat(sheet.style.top);
+  head.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 2, clientX: 120, clientY: beforeTop + 12, target: head, stopPropagation: noop });
+  emit(winListeners, 'pointermove', { pointerId: 2, clientX: 120, clientY: 60 });
+  emit(winListeners, 'pointerup', { type: 'pointerup', pointerId: 2, clientX: 120, clientY: 60 });
+  assert.notEqual(parseFloat(sheet.style.top), beforeTop, 'dragging header updates sheet top');
+  assert.ok(parseFloat(sheet.style.top) < beforeTop, 'sheet moved upward cleanly');
+
+  // 4. Explicit click on 生成 triggers generation
+  const goBtn = sheet.querySelector('[data-gp-act="regen"]');
+  sheet.dispatchEvent({ type: 'click', target: goBtn, stopPropagation: noop });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(auxCallCount, 1, 'explicit Generate click calls API once');
+
+  // 5. Clean teardown via onDisable
+  mod.onDisable();
+  assert.equal(byId.get('yt-gp-trigger'), undefined);
+  assert.equal(byId.get('yt-gp-sheet'), undefined);
+});
