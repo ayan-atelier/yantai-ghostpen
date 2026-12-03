@@ -165,7 +165,7 @@ async function buildMainApiPayload(ctx, config, messages) {
     throw new Error('请先在酒馆主 API 中选择模型，或在替笔设置中指定一个轻模型。');
   }
 
-  const safeMaxTokens = Math.max(256, Math.min(8192, Number(config.maxTokens) || 1200));
+  const safeMaxTokens = Math.max(256, Math.min(16384, Number(config.maxTokens) || 4096));
   const payload = await ctx.ChatCompletionService.presetToGeneratePayload(
     {},
     {
@@ -226,7 +226,7 @@ function buildCustomApiPayload(config, messages) {
   if (!url) throw new Error('请先填写独立接口的 API 地址（如 https://xxx/v1）。');
   if (!model) throw new Error('请先选择或填写独立接口的模型名称。');
 
-  const safeMaxTokens = Math.max(256, Math.min(8192, Number(config.maxTokens) || 1200));
+  const safeMaxTokens = Math.max(256, Math.min(16384, Number(config.maxTokens) || 4096));
   const payload = {
     chat_completion_source: 'custom',
     custom_url: url,
@@ -267,7 +267,13 @@ function extractReplyText(data, ctx) {
 }
 
 export async function requestGhostpenCompletion({ ctx, config, messages, signal }) {
-  const timeoutSec = Math.max(10, Math.min(180, Number(config.timeoutSeconds) || 45));
+  const rawTimeout = Number(config.timeoutSeconds);
+  const timeoutSec = !Number.isFinite(rawTimeout)
+    ? 180
+    : rawTimeout <= 0
+      ? 0
+      : Math.max(10, Math.min(600, Math.round(rawTimeout)));
+  const safeMaxTokens = Math.max(256, Math.min(16384, Number(config.maxTokens) || 4096));
 
   // 轨 1：SillyTavern 伴侣副 API 通道
   if (config.apiMode === 'st_mate_aux') {
@@ -276,9 +282,9 @@ export async function requestGhostpenCompletion({ ctx, config, messages, signal 
       const res = await stMate.requestAuxCompletion({
         messages: JSON.parse(JSON.stringify(messages)),
         temperature: Number(config.temperature) || 0.85,
-        maxTokens: Math.max(256, Math.min(8192, Number(config.maxTokens) || 1200)),
+        maxTokens: safeMaxTokens,
         signal,
-        timeoutMs: timeoutSec * 1000,
+        timeoutMs: timeoutSec > 0 ? timeoutSec * 1000 : 0,
       });
       if (!res?.ok) {
         if (res?.aborted && signal?.aborted) {
@@ -296,9 +302,15 @@ export async function requestGhostpenCompletion({ ctx, config, messages, signal 
     : await buildMainApiPayload(ctx, config, messages);
 
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  signal?.addEventListener?.('abort', onAbort, { once: true });
-  const timer = setTimeout(onAbort, timeoutSec * 1000);
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener?.('abort', onExternalAbort, { once: true });
+  const timer = timeoutSec > 0
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutSec * 1000)
+    : 0;
 
   try {
     if (signal?.aborted) throw new Error('已取消本次替笔。');
@@ -306,14 +318,18 @@ export async function requestGhostpenCompletion({ ctx, config, messages, signal 
     return extractReplyText(data, ctx);
   } catch (err) {
     if (controller.signal.aborted) {
-      throw new Error(signal?.aborted ? '已取消本次替笔。' : `请求超时（>${timeoutSec}s），建议换更轻快的模型。`);
+      throw new Error(
+        signal?.aborted || !timedOut
+          ? '已取消本次替笔。'
+          : `请求超时（>${timeoutSec}s），可在设置→高级选项中调大超时或填 0 不限时。`,
+      );
     }
     const key = readLocalKey();
     const msg = String(err?.message || err || '请求失败');
     throw new Error(key ? msg.split(key).join('[密钥已隐藏]') : msg);
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener?.('abort', onAbort);
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onExternalAbort);
   }
 }
 

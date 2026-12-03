@@ -630,11 +630,11 @@ function renderSettingsBody(cfg) {
             </div>
             <div class="yt-gp-field">
               <label for="yt-gp-maxtok">最大输出 Token</label>
-              <input id="yt-gp-maxtok" class="yt-gp-input" type="number" step="128" min="256" max="8192" value="${cfg.maxTokens}" data-gp-cfg="maxTokens" />
+              <input id="yt-gp-maxtok" class="yt-gp-input" type="number" step="256" min="256" max="16384" value="${cfg.maxTokens}" data-gp-cfg="maxTokens" />
             </div>
             <div class="yt-gp-field">
-              <label for="yt-gp-timeout">超时（秒）</label>
-              <input id="yt-gp-timeout" class="yt-gp-input" type="number" min="10" max="180" value="${cfg.timeoutSeconds}" data-gp-cfg="timeoutSeconds" />
+              <label for="yt-gp-timeout">超时秒数（0=不限时）</label>
+              <input id="yt-gp-timeout" class="yt-gp-input" type="number" step="15" min="0" max="600" value="${cfg.timeoutSeconds}" data-gp-cfg="timeoutSeconds" />
             </div>
           </div>
           <div class="yt-gp-field">

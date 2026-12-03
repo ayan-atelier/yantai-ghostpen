@@ -11,7 +11,10 @@
 
 export const EXTENSION_KEY = 'yantai_ghostpen';
 
+export const SETTINGS_VERSION = 2;
+
 export const DEFAULT_SETTINGS = Object.freeze({
+  settingsVersion: SETTINGS_VERSION,
   enabled: true,
   apiMode: 'st_mate_aux', // 'st_mate_aux' | 'main' | 'custom'
   mainModelOverride: '',
@@ -26,8 +29,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   pinnedSamples: '', // 新档/样本少时的固定语感底样（每条之间空一行或用 --- 分隔）
   customStyleNote: '', // 额外补充口癖说明（可选）
   temperature: 0.85,
-  maxTokens: 1200,
-  timeoutSeconds: 45,
+  maxTokens: 4096,
+  timeoutSeconds: 180, // 默认 180 秒（与伴侣副通道一致）；填 0 表示不限时，仅手动点「停止」取消
 });
 
 function clampInt(val, min, max, fallback) {
@@ -44,12 +47,32 @@ function clampFloat(val, min, max, fallback) {
 
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const prevVersion = Number(src.settingsVersion) || 1;
   const apiMode = ['st_mate_aux', 'main', 'custom'].includes(src.apiMode)
     ? src.apiMode
     : DEFAULT_SETTINGS.apiMode;
   const mode = src.mode === 'single' ? 'single' : 'multi';
 
+  // 从 v1 旧默认值无感迁移：避免早先存盘过的用户继续被 45s / 1200 token 卡断
+  const rawTimeout =
+    prevVersion < 2 && Number(src.timeoutSeconds) === 45
+      ? DEFAULT_SETTINGS.timeoutSeconds
+      : src.timeoutSeconds;
+  const rawMaxTokens =
+    prevVersion < 2 && Number(src.maxTokens) === 1200
+      ? DEFAULT_SETTINGS.maxTokens
+      : src.maxTokens;
+
+  const parsedTimeout = Number(rawTimeout);
+  const timeoutSeconds =
+    rawTimeout === '' || rawTimeout === undefined || rawTimeout === null || !Number.isFinite(parsedTimeout)
+      ? DEFAULT_SETTINGS.timeoutSeconds
+      : parsedTimeout <= 0
+        ? 0
+        : clampInt(parsedTimeout, 10, 600, DEFAULT_SETTINGS.timeoutSeconds);
+
   return {
+    settingsVersion: SETTINGS_VERSION,
     enabled: src.enabled !== false,
     apiMode,
     mainModelOverride: typeof src.mainModelOverride === 'string' ? src.mainModelOverride.trim() : '',
@@ -64,8 +87,8 @@ export function normalizeSettings(raw = {}) {
     pinnedSamples: typeof src.pinnedSamples === 'string' ? src.pinnedSamples.slice(0, 6000) : '',
     customStyleNote: typeof src.customStyleNote === 'string' ? src.customStyleNote.trim().slice(0, 400) : '',
     temperature: clampFloat(src.temperature, 0.1, 1.5, DEFAULT_SETTINGS.temperature),
-    maxTokens: clampInt(src.maxTokens, 256, 8192, DEFAULT_SETTINGS.maxTokens),
-    timeoutSeconds: clampInt(src.timeoutSeconds, 10, 180, DEFAULT_SETTINGS.timeoutSeconds),
+    maxTokens: clampInt(rawMaxTokens, 256, 16384, DEFAULT_SETTINGS.maxTokens),
+    timeoutSeconds,
   };
 }
 

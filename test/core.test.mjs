@@ -90,15 +90,33 @@ test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback n
   assert.equal(single[0].text, '（皱眉看他一眼）少拿这套糊弄我。');
 });
 
-test('normalizeSettings clamps bounds safely and defaults autoGenerateOnOpen to false', () => {
+test('normalizeSettings clamps bounds safely, supports 0s unlimited timeout, and migrates v1 45s/1200 defaults', () => {
   assert.equal(DEFAULT_SETTINGS.autoGenerateOnOpen, false);
+  assert.equal(DEFAULT_SETTINGS.timeoutSeconds, 180);
+  assert.equal(DEFAULT_SETTINGS.maxTokens, 4096);
+
   const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad' });
   assert.equal(s.userSampleCount, 24);
   assert.equal(s.recentContextTurns, 2);
   assert.equal(s.temperature, 1.5);
   assert.equal(s.apiMode, 'st_mate_aux');
   assert.equal(s.autoGenerateOnOpen, false);
+  assert.equal(s.timeoutSeconds, 180);
+  assert.equal(s.maxTokens, 4096);
   assert.equal(normalizeSettings({ autoGenerateOnOpen: true }).autoGenerateOnOpen, true);
+
+  // 0 表示不限时（不强制断开）
+  assert.equal(normalizeSettings({ settingsVersion: 2, timeoutSeconds: 0 }).timeoutSeconds, 0);
+  assert.equal(normalizeSettings({ settingsVersion: 2, timeoutSeconds: 999 }).timeoutSeconds, 600);
+
+  // v1 老用户存盘过的 45s / 1200 自动迁移到新默认值；用户特意手改过的 90s / 2048 保留不动
+  const migrated = normalizeSettings({ timeoutSeconds: 45, maxTokens: 1200 });
+  assert.equal(migrated.timeoutSeconds, 180);
+  assert.equal(migrated.maxTokens, 4096);
+
+  const customOld = normalizeSettings({ timeoutSeconds: 90, maxTokens: 2048 });
+  assert.equal(customOld.timeoutSeconds, 90);
+  assert.equal(customOld.maxTokens, 2048);
 });
 
 test('collectRecentStoryContext trims oversized older messages while preserving latest hook', () => {
