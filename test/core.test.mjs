@@ -40,6 +40,30 @@ test('collectUserStyleSamples skips commands/OOC and supplements pinned samples 
   assert.ok(res.samples[2].includes('昨晚那碗药'));
 });
 
+test('collectUserStyleSamples includes hidden user messages (is_user:true, is_system:true) while skipping true system notices', () => {
+  // 模拟开了记忆总结 / 隐藏旧楼层后：前 4 条玩家发言都被酒馆标为 is_system: true，仅最新 1 条未隐藏
+  const chat = [
+    { is_user: false, is_system: true, mes: '系统欢迎提示' },
+    { is_user: true, is_system: true, extra: { isSmallSys: true }, mes: '小型系统注释' },
+    { is_user: true, is_system: true, mes: '（靠在门框上挑眉）你今天怎么起得比我还早？' },
+    { is_user: false, is_system: true, mes: 'AI旧楼层1' },
+    { is_user: true, is_system: true, mes: '行吧行吧，那茶我就先喝了，烫嘴可别怪我。' },
+    { is_user: true, is_system: true, mes: '（随手把折扇合上）少拿这套话术糊弄我。' },
+    { is_user: true, is_system: true, mes: '真要出门？那把披风带上，外头风硬得很。' },
+    { is_user: false, is_system: false, mes: 'AI最新楼层' },
+    { is_user: true, is_system: false, mes: '（撇撇嘴）行，算你厉害，我先回去收拾东西。' },
+  ];
+  const res = collectUserStyleSamples(chat, { userSampleCount: 5, pinnedSamples: '' });
+  assert.equal(res.chatSampleCount, 5, '隐藏楼层里的真实玩家发言也应计入语感采样，不再只剩 1 条');
+  assert.equal(res.samples.length, 5);
+  assert.ok(res.samples[0].includes('靠在门框上挑眉'));
+  assert.ok(res.samples[4].includes('算你厉害'));
+
+  // 同时确认剧情上文 collectRecentStoryContext 依然遵守隐藏楼层规则，不把隐藏旧楼塞进上下文
+  const storyCtx = collectRecentStoryContext(chat, 6);
+  assert.equal(storyCtx.length, 2);
+});
+
 test('analyzeUserStyle detects parenthesis habit and quote-less dialogue', () => {
   const samples = [
     '（往后退了半步，心里直犯嘀咕）大姐这话说的，我哪敢啊。',
@@ -67,10 +91,25 @@ test('buildGhostpenMessages embeds samples, recent context, and optional hint', 
     mode: 'multi',
   });
   assert.equal(built.messages.length, 2);
+  assert.ok(built.messages[0].content.includes('三分支强差异硬规'));
+  assert.ok(built.messages[0].content.includes('温和暗渡'));
+  assert.ok(built.messages[0].content.includes('带刺交锋'));
+  assert.ok(built.messages[0].content.includes('干脆破局'));
   assert.ok(built.messages[1].content.includes('<user_style_samples count="1">'));
   assert.ok(built.messages[1].content.includes('装晕赖着不开门'));
   assert.ok(built.messages[1].content.includes('急促的敲门声'));
   assert.equal(built.meta.contextCount, 3);
+
+  const builtNoHint = buildGhostpenMessages({
+    chat,
+    userName: '清砚',
+    charName: '沈清嘉',
+    settings: DEFAULT_SETTINGS,
+    mode: 'multi',
+  });
+  assert.ok(builtNoHint.messages[0].content.includes('顺势推进'));
+  assert.ok(builtNoHint.messages[0].content.includes('反向拉扯'));
+  assert.ok(builtNoHint.messages[0].content.includes('跳脱破局'));
 });
 
 test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback numbered list, and single mode', () => {
@@ -92,14 +131,18 @@ test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback n
 
 test('normalizeSettings clamps bounds safely, supports 0s unlimited timeout, and migrates v1 45s/1200 defaults', () => {
   assert.equal(DEFAULT_SETTINGS.autoGenerateOnOpen, false);
+  assert.equal(DEFAULT_SETTINGS.triggerPlacement, 'right_send');
   assert.equal(DEFAULT_SETTINGS.timeoutSeconds, 180);
   assert.equal(DEFAULT_SETTINGS.maxTokens, 4096);
 
-  const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad' });
+  const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad', triggerPlacement: 'bad' });
   assert.equal(s.userSampleCount, 24);
   assert.equal(s.recentContextTurns, 2);
   assert.equal(s.temperature, 1.5);
   assert.equal(s.apiMode, 'st_mate_aux');
+  assert.equal(s.triggerPlacement, 'right_send');
+  assert.equal(normalizeSettings({ triggerPlacement: 'left_send' }).triggerPlacement, 'left_send');
+  assert.equal(normalizeSettings({ triggerPlacement: 'floating' }).triggerPlacement, 'floating');
   assert.equal(s.autoGenerateOnOpen, false);
   assert.equal(s.timeoutSeconds, 180);
   assert.equal(s.maxTokens, 4096);
@@ -274,7 +317,16 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
         };
       },
       setPointerCapture() {},
-      appendChild(c) { c.parentElement = this; this.children.push(c); if (c.id) byId.set(c.id, c); return c; },
+      appendChild(c) {
+        if (c.parentElement) {
+          const idx = c.parentElement.children.indexOf(c);
+          if (idx >= 0) c.parentElement.children.splice(idx, 1);
+        }
+        c.parentElement = this;
+        this.children.push(c);
+        if (c.id) byId.set(c.id, c);
+        return c;
+      },
       insertBefore(c, ref) {
         c.parentElement = this;
         const i = this.children.indexOf(ref);
@@ -299,10 +351,14 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
   const body = makeEl('body');
   const sendForm = makeEl('div', 'send_form');
   sendForm.getBoundingClientRect = () => ({ left: 0, top: 770, width: 390, height: 54 });
+  const leftSend = makeEl('div', 'leftSendForm');
   const rightSend = makeEl('div', 'rightSendForm');
+  const qrBtn = makeEl('button', 'qra-trigger-btn');
   const sendBut = makeEl('div', 'send_but');
   const ext2 = makeEl('div', 'extensions_settings2');
+  rightSend.appendChild(qrBtn);
   rightSend.appendChild(sendBut);
+  sendForm.appendChild(leftSend);
   sendForm.appendChild(rightSend);
   body.appendChild(sendForm);
   body.appendChild(ext2);
@@ -336,13 +392,15 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
     getElementById: id => byId.get(id) || null,
     createElement: tag => makeEl(tag),
     querySelector: () => null,
+    querySelectorAll: () => [],
     addEventListener: (t, fn) => addL(docListeners, t, fn),
     removeEventListener: (t, fn) => remL(docListeners, t, fn),
   };
   globalThis.jQuery = fn => fn();
+  const extSettingsStore = {};
   globalThis.SillyTavern = {
     getContext: () => ({
-      extensionSettings: {},
+      extensionSettings: extSettingsStore,
       saveSettingsDebounced() {},
       chat: [{ is_user: false, name: '对方', mes: '今晚风很大。' }],
       name1: '清砚',
@@ -358,6 +416,15 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
   assert.ok(trigger, 'trigger mounted');
   assert.ok(sheet, 'sheet mounted');
   assert.equal(sheet.hidden, true);
+
+  // 0. QR 助手零冲突校验：替笔采用 div[role=button] 且追加于 #rightSendForm 末尾，绝不抢占 QR 助手 :first-child / + #send_but 槽位
+  assert.equal(trigger.tagName, 'DIV');
+  assert.equal(trigger.getAttribute('role'), 'button');
+  assert.equal(trigger.classList.contains('interactable'), false, '不挂 .interactable 防被美化主题当成 QR/发送键重绘');
+  assert.equal(trigger.classList.contains('is-right-send'), true);
+  assert.equal(rightSend.children[0], qrBtn, 'QR 助手保持为 #rightSendForm 首子节点 (:first-child)');
+  assert.equal(rightSend.children[1], sendBut, 'QR 助手保持紧贴 #send_but 之前 (+ #send_but)');
+  assert.equal(rightSend.children[2], trigger, '替笔追加于末尾并通过 CSS order:-1 视觉左移');
 
   // 1. Mobile touch tap (pointerdown + pointerup + delayed synthetic click) opens ONCE without auto-generating
   const noop = () => {};
@@ -387,6 +454,40 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
   sheet.dispatchEvent({ type: 'click', target: goBtn, stopPropagation: noop });
   await new Promise(r => setTimeout(r, 20));
   assert.equal(auxCallCount, 1, 'explicit Generate click calls API once');
+
+  // 4.5. 切换图标位置（菜单键旁 / 独立浮标）与禁用时彻底从 DOM 移除（绝不留幽灵节点阻挡 QR 助手）
+  const placementLeftBtn = makeEl('button');
+  placementLeftBtn.dataset.gpPlacement = 'left_send';
+  sheet.dispatchEvent({ type: 'click', target: placementLeftBtn, stopPropagation: noop });
+  assert.equal(byId.get('yt-gp-trigger')?.parentElement, leftSend, '切至菜单键旁后移入 #leftSendForm');
+  assert.equal(rightSend.children.length, 2, '#rightSendForm 仅剩原版 QR 助手与发送键');
+
+  const placementFloatBtn = makeEl('button');
+  placementFloatBtn.dataset.gpPlacement = 'floating';
+  sheet.dispatchEvent({ type: 'click', target: placementFloatBtn, stopPropagation: noop });
+  assert.equal(byId.get('yt-gp-trigger')?.parentElement, body, '切至独立浮标后挂载至 body');
+  assert.equal(byId.get('yt-gp-trigger')?.classList.contains('is-floating'), true);
+
+  const placementBackBtn = makeEl('button');
+  placementBackBtn.dataset.gpPlacement = 'right_send';
+  sheet.dispatchEvent({ type: 'click', target: placementBackBtn, stopPropagation: noop });
+  assert.equal(byId.get('yt-gp-trigger')?.parentElement, rightSend);
+
+  // 模拟取消勾选「显示替笔图标」：必须直接从 DOM 移除而非留 display:none 占坑
+  const disableCb = makeEl('input');
+  disableCb.type = 'checkbox';
+  disableCb.checked = false;
+  disableCb.dataset.gpBool = 'enabled';
+  sheet.dispatchEvent({ type: 'change', target: disableCb });
+  assert.equal(byId.get('yt-gp-trigger'), undefined, '禁用替笔图标后必须彻底移除 DOM 节点');
+  assert.deepEqual(rightSend.children, [qrBtn, sendBut], '#rightSendForm 100% 复原，QR 助手立刻回来');
+
+  // 重新开启后自动重新挂载回末尾
+  disableCb.checked = true;
+  sheet.dispatchEvent({ type: 'change', target: disableCb });
+  assert.ok(byId.get('yt-gp-trigger'), '重新开启后自动复原挂载');
+  assert.equal(rightSend.children[0], qrBtn);
+  assert.equal(rightSend.children[1], sendBut);
 
   // 5. Clean teardown via onDisable
   mod.onDisable();

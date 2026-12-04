@@ -258,12 +258,29 @@ function resetPosition() {
 }
 
 function syncTriggerVisibility() {
-  const btn = document.getElementById(TRIGGER_ID);
-  if (!btn) return;
   const cfg = getSettings();
-  btn.style.display = cfg.enabled ? '' : 'none';
-  btn.classList.toggle('is-open', state.open);
-  btn.classList.toggle('is-loading', state.loading);
+  const existing = document.getElementById(TRIGGER_ID);
+  if (!cfg.enabled) {
+    // 禁用时彻底从 DOM 移除触发按钮，绝不留 display:none 幽灵节点占着 #rightSendForm 槽位影响 QR 助手等插件
+    state.rightSendObserver?.disconnect();
+    state.rightSendObserver = null;
+    state.observedRightSend = null;
+    existing?.remove();
+    return;
+  }
+  if (!existing) {
+    mountTriggerButton();
+    return;
+  }
+  const desiredParent = resolveTriggerHost(cfg.triggerPlacement);
+  if (desiredParent && existing.parentElement !== desiredParent) {
+    mountTriggerButton();
+    return;
+  }
+  applyTriggerPlacementClass(existing, cfg.triggerPlacement);
+  existing.style.display = '';
+  existing.classList.toggle('is-open', state.open);
+  existing.classList.toggle('is-loading', state.loading);
 }
 
 function applyCandidateToInput(text, shouldSend = false) {
@@ -592,6 +609,16 @@ function renderSettingsBody(cfg) {
           </div>
         </div>
         <div class="yt-gp-row">
+          <div class="yt-gp-field">
+            <label>图标位置（与 QR 助手或特殊底栏美化冲突时可切换）</label>
+            <div class="yt-gp-row" style="margin-top:4px;">
+              <button type="button" class="yt-gp-pill ${cfg.triggerPlacement === 'right_send' ? 'is-active' : ''}" data-gp-placement="right_send">发送键旁</button>
+              <button type="button" class="yt-gp-pill ${cfg.triggerPlacement === 'left_send' ? 'is-active' : ''}" data-gp-placement="left_send">菜单键旁</button>
+              <button type="button" class="yt-gp-pill ${cfg.triggerPlacement === 'floating' ? 'is-active' : ''}" data-gp-placement="floating">独立浮标</button>
+            </div>
+          </div>
+        </div>
+        <div class="yt-gp-row">
           <label class="yt-gp-check-inline">
             <input type="checkbox" ${cfg.includePersona ? 'checked' : ''} data-gp-bool="includePersona" />
             <span>带入当前玩家人设</span>
@@ -893,7 +920,7 @@ function ensureSheetDom() {
 
   sheet.addEventListener('click', async e => {
     e.stopPropagation();
-    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode]');
+    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode], [data-gp-placement]');
     if (!target) return;
 
     const act = target.dataset.gpAct;
@@ -963,11 +990,18 @@ function ensureSheetDom() {
         notify('当前聊天里还没有你的发言可供采集。', 'warning');
         return;
       }
-      const joined = samplePack.samples.slice(-5).join('\n---\n');
+      const picked = samplePack.samples.slice(-5);
+      const joined = picked.join('\n---\n');
       updateSettings({ pinnedSamples: joined });
       const ta = sheet.querySelector('textarea[data-gp-cfg="pinnedSamples"]');
       if (ta) ta.value = joined;
-      notify(`已采集最近 ${samplePack.samples.slice(-5).length} 条你的输入作为固定语感底样。`, 'success');
+      renderSheetHead();
+      notify(
+        picked.length < 5
+          ? `已采集最近 ${picked.length} 条（当前对话中共找到 ${picked.length} 条可用发言；切到发言更多的存档再点即可采满 5 条）。`
+          : `已采集最近 ${picked.length} 条你的输入作为固定语感底样。`,
+        'success',
+      );
       return;
     }
     if (act === 'fetch-custom-models') {
@@ -995,6 +1029,14 @@ function ensureSheetDom() {
       const body = sheet.querySelector('.yt-gp-body');
       if (body) body.innerHTML = renderSettingsBody(getSettings());
       renderSheet();
+      schedulePositionCalibrate();
+      return;
+    }
+
+    if (target.dataset.gpPlacement) {
+      updateSettings({ triggerPlacement: target.dataset.gpPlacement });
+      const body = sheet.querySelector('.yt-gp-body');
+      if (body) body.innerHTML = renderSettingsBody(getSettings());
       schedulePositionCalibrate();
       return;
     }
@@ -1125,58 +1167,104 @@ function bindTriggerTap(btn) {
     if (Date.now() - state.lastTouchToggleAt < 450) return;
     toggleSheet();
   });
+
+  btn.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSheet();
+    }
+  });
 }
 
-function observeRightSendForm(rightSend) {
-  if (!rightSend || typeof globalThis.MutationObserver !== 'function') return;
-  if (state.observedRightSend === rightSend && state.rightSendObserver) return;
+function resolveTriggerHost(placement) {
+  if (placement === 'floating') return document.body || null;
+  if (placement === 'left_send') {
+    return document.getElementById('leftSendForm') || document.getElementById('rightSendForm') || null;
+  }
+  return document.getElementById('rightSendForm') || null;
+}
+
+function applyTriggerPlacementClass(btn, placement) {
+  if (!btn) return;
+  btn.classList.toggle('is-right-send', placement === 'right_send');
+  btn.classList.toggle('is-left-send', placement === 'left_send');
+  btn.classList.toggle('is-floating', placement === 'floating');
+}
+
+function observeTriggerHost(host) {
+  if (!host || host === document.body || typeof globalThis.MutationObserver !== 'function') {
+    state.rightSendObserver?.disconnect();
+    state.rightSendObserver = null;
+    state.observedRightSend = null;
+    return;
+  }
+  if (state.observedRightSend === host && state.rightSendObserver) return;
   state.rightSendObserver?.disconnect();
-  state.observedRightSend = rightSend;
-  // 仅浅层监听 #rightSendForm 直接子项变动（绝不对 body 用 subtree:true，遵守移动端防闪退铁律）
+  state.observedRightSend = host;
+  // 仅浅层监听底栏直接子项变动（绝不对 body 用 subtree:true，遵守移动端防闪退铁律）
   state.rightSendObserver = new globalThis.MutationObserver(() => {
-    if (!state.mounted) return;
+    if (!state.mounted || !getSettings().enabled) return;
     if (!document.getElementById(TRIGGER_ID)) {
       mountTriggerButton();
     }
   });
-  state.rightSendObserver.observe(rightSend, { childList: true });
+  state.rightSendObserver.observe(host, { childList: true });
 }
 
 function mountTriggerButton() {
+  const cfg = getSettings();
   const existing = document.getElementById(TRIGGER_ID);
-  if (existing) {
-    if (existing.parentElement?.id === 'rightSendForm') {
-      observeRightSendForm(existing.parentElement);
-    }
-    syncTriggerVisibility();
+  if (!cfg.enabled) {
+    state.rightSendObserver?.disconnect();
+    state.rightSendObserver = null;
+    state.observedRightSend = null;
+    existing?.remove();
     return true;
   }
-  const rightSend = document.getElementById('rightSendForm');
-  const sendBut = document.getElementById('send_but');
-  if (!rightSend) return false;
 
-  const btn = document.createElement('button');
+  const placement = cfg.triggerPlacement || 'right_send';
+  const host = resolveTriggerHost(placement);
+  if (!host) return false;
+
+  if (existing) {
+    if (existing.parentElement !== host) {
+      host.appendChild(existing);
+    }
+    applyTriggerPlacementClass(existing, placement);
+    existing.style.display = '';
+    existing.classList.toggle('is-open', state.open);
+    existing.classList.toggle('is-loading', state.loading);
+    observeTriggerHost(host);
+    return true;
+  }
+
+  // 采用 div[role=button] 且不挂 .interactable、追加到容器末尾并通过 CSS order:-1 排到左侧：
+  // 100% 保留 QR 助手等扩展原有的 :first-child / :nth-child(1) / button / + #send_but 选择器，零冲突共存！
+  const btn = document.createElement('div');
   btn.id = TRIGGER_ID;
-  btn.type = 'button';
-  btn.className = 'yt-gp-trigger interactable';
+  btn.setAttribute('role', 'button');
+  btn.setAttribute('tabindex', '0');
+  btn.className = 'yt-gp-trigger';
   btn.title = '砚台 · 替笔（模仿你的口吻接下一段）';
   btn.setAttribute('aria-label', '砚台 · 替笔');
   btn.innerHTML = SVG.quill;
+  applyTriggerPlacementClass(btn, placement);
   bindTriggerTap(btn);
 
-  if (sendBut && sendBut.parentElement === rightSend) {
-    rightSend.insertBefore(btn, sendBut);
-  } else {
-    rightSend.prepend(btn);
-  }
-  observeRightSendForm(rightSend);
-  syncTriggerVisibility();
+  host.appendChild(btn);
+  observeTriggerHost(host);
+  btn.classList.toggle('is-open', state.open);
+  btn.classList.toggle('is-loading', state.loading);
   return true;
 }
 
 function syncExtDrawerCheckbox() {
+  const cfg = getSettings();
   const cb = document.getElementById('yt-gp-ext-enabled');
-  if (cb) cb.checked = getSettings().enabled;
+  if (cb) cb.checked = cfg.enabled;
+  const sel = document.getElementById('yt-gp-ext-placement');
+  if (sel) sel.value = cfg.triggerPlacement;
 }
 
 function mountExtensionDrawer() {
@@ -1197,8 +1285,16 @@ function mountExtensionDrawer() {
       <div class="yt-gp-ext-body">
         <label class="checkbox_label" for="yt-gp-ext-enabled">
           <input id="yt-gp-ext-enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} />
-          <span>在发送键旁显示「替笔」图标</span>
+          <span>显示「替笔」触发图标</span>
         </label>
+        <div class="yt-gp-row" style="align-items:center;gap:8px;">
+          <label for="yt-gp-ext-placement" style="font-size:12px;opacity:.82;white-space:nowrap;">图标位置</label>
+          <select id="yt-gp-ext-placement" class="text_pole" style="flex:1;min-width:0;">
+            <option value="right_send" ${cfg.triggerPlacement === 'right_send' ? 'selected' : ''}>发送键旁（默认）</option>
+            <option value="left_send" ${cfg.triggerPlacement === 'left_send' ? 'selected' : ''}>菜单键旁（避让右侧）</option>
+            <option value="floating" ${cfg.triggerPlacement === 'floating' ? 'selected' : ''}>独立浮标（防美化遮挡）</option>
+          </select>
+        </div>
         <div class="yt-gp-row">
           <button type="button" class="menu_button" id="yt-gp-ext-open">打开替笔与接口设置</button>
         </div>
@@ -1209,6 +1305,9 @@ function mountExtensionDrawer() {
   wrap.querySelector('#yt-gp-ext-enabled')?.addEventListener('change', e => {
     updateSettings({ enabled: e.target.checked });
     if (!e.target.checked) closeSheet();
+  });
+  wrap.querySelector('#yt-gp-ext-placement')?.addEventListener('change', e => {
+    updateSettings({ triggerPlacement: e.target.value });
   });
   wrap.querySelector('#yt-gp-ext-open')?.addEventListener('click', () => {
     openSheet({ autoGenerate: false });

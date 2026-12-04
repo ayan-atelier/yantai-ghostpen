@@ -23,7 +23,7 @@
   --yt-gp-err: #f07178;
 }
 
-/* 输入框右侧触发按钮（yt- 前缀避开伴侣底栏收纳；z-index: 8 避开伴侣发图微标遮挡） */
+/* 输入框触发按钮（div[role=button] 且追加于容器末尾 + order:-1 视觉左移，零抢占 QR 助手 :first-child / + #send_but 槽位） */
 #yt-gp-trigger.yt-gp-trigger {
   position: relative;
   z-index: 8;
@@ -49,6 +49,33 @@
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition: opacity 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+#yt-gp-trigger.yt-gp-trigger.is-right-send {
+  order: -1;
+}
+
+#yt-gp-trigger.yt-gp-trigger.is-left-send {
+  order: 0;
+}
+
+#yt-gp-trigger.yt-gp-trigger.is-floating {
+  position: fixed;
+  right: 14px;
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  z-index: 3040;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--yt-gp-line);
+  background: var(--yt-gp-surface);
+  color: var(--yt-gp-ink);
+  opacity: 0.9;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 #yt-gp-trigger.yt-gp-trigger svg {

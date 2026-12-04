@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mode: 'multi', // 'multi' (3 条候选) | 'single' (单条直填)
   autoGenerateOnOpen: false, // 默认点开先不自动生成，方便先留一句方向再点生成
   autoSendOnPick: false, // 点候选卡片后直接发送（躺平模式）
+  triggerPlacement: 'right_send', // 'right_send' (发送键旁) | 'left_send' (菜单键旁) | 'floating' (独立浮标)
   userSampleCount: 12, // 采样当前聊天最近多少条 User 输入
   recentContextTurns: 6, // 参考最近多少条对话消息（含双方）
   includePersona: true, // 是否带入当前玩家人设
@@ -52,6 +53,9 @@ export function normalizeSettings(raw = {}) {
     ? src.apiMode
     : DEFAULT_SETTINGS.apiMode;
   const mode = src.mode === 'single' ? 'single' : 'multi';
+  const triggerPlacement = ['right_send', 'left_send', 'floating'].includes(src.triggerPlacement)
+    ? src.triggerPlacement
+    : DEFAULT_SETTINGS.triggerPlacement;
 
   // 从 v1 旧默认值无感迁移：避免早先存盘过的用户继续被 45s / 1200 token 卡断
   const rawTimeout =
@@ -81,6 +85,7 @@ export function normalizeSettings(raw = {}) {
     mode,
     autoGenerateOnOpen: Boolean(src.autoGenerateOnOpen),
     autoSendOnPick: Boolean(src.autoSendOnPick),
+    triggerPlacement,
     userSampleCount: clampInt(src.userSampleCount, 3, 24, DEFAULT_SETTINGS.userSampleCount),
     recentContextTurns: clampInt(src.recentContextTurns, 2, 14, DEFAULT_SETTINGS.recentContextTurns),
     includePersona: src.includePersona !== false,
@@ -158,6 +163,31 @@ export function isUsableUserSample(text = '') {
   return true;
 }
 
+const REAL_SYSTEM_EXTRA_TYPES = new Set([
+  'narrator',
+  'comment',
+  'generic',
+  'help',
+  'welcome',
+  'empty',
+  'assistant_note',
+]);
+
+/**
+ * 判断一条聊天记录是否属于玩家本人发出的 RP 消息：
+ * 注意：SillyTavern 的「隐藏楼层 (/hide)」以及各类总结/记忆插件自动隐藏旧楼层时，
+ * 都会把旧消息的 `is_system` 设为 `true`（同时保留 `is_user: true`）；
+ * 真正的系统提示消息在酒馆里 `is_user` 始终为 `false`（或带有 isSmallSys / 系统 extra.type）。
+ * 风格采样应包含玩家被隐藏的旧楼层发言，避免开了自动隐藏后永远只采到最近 1 条！
+ */
+function isRealUserMessage(m) {
+  if (!m || !m.is_user) return false;
+  if (m.extra?.isSmallSys) return false;
+  const extType = String(m.extra?.type || '').trim().toLowerCase();
+  if (extType && REAL_SYSTEM_EXTRA_TYPES.has(extType)) return false;
+  return true;
+}
+
 /**
  * 采集玩家本人在当前聊天中的历史输入样本（主）+ 可选固定底样（辅）。
  */
@@ -169,8 +199,9 @@ export function collectUserStyleSamples(chat = [], options = {}) {
   if (Array.isArray(chat)) {
     for (let i = 0; i < chat.length; i++) {
       const m = chat[i];
-      if (!m || !m.is_user || m.is_system) continue;
-      const body = String(m.mes || '').trim();
+      if (!isRealUserMessage(m)) continue;
+      const rawText = m.mes || (Array.isArray(m.swipes) ? m.swipes[m.swipe_id ?? 0] : '');
+      const body = String(rawText || '').trim();
       if (!isUsableUserSample(body)) continue;
       rawUserMsgs.push(body);
     }
@@ -326,11 +357,25 @@ export function buildGhostpenMessages({
     systemLines.push('输出要求：直接输出 1 条最贴合玩家本人的可发送原文。不要加任何前缀、引号包裹、编号或解释。');
   } else {
     systemLines.push(
-      '输出要求：严格输出一个合法 JSON 数组，包含 3 条不同走向但都完全符合玩家口吻的候选，格式如下（不要输出任何 Markdown 代码块之外的闲话）：',
-      '[{"label":"四字角度","text":"可直接发出的玩家原文"},{"label":"四字角度","text":"可直接发出的玩家原文"},{"label":"四字角度","text":"可直接发出的玩家原文"}]',
+      '输出要求：严格输出一个合法 JSON 数组，包含 3 条「走向明显分叉、真有得挑」且都符合玩家打字口吻的候选，格式如下（不要输出 JSON 之外的任何解释）：',
+      '[{"label":"四至六字走向","text":"可直接发出的玩家原文"},{"label":"四至六字走向","text":"可直接发出的玩家原文"},{"label":"四至六字走向","text":"可直接发出的玩家原文"}]',
+      '【三分支强差异硬规（绝不可写成同义改写）】',
+      '- 严禁把同一个反应/决定换三种措辞重写！三条的「核心立场、具体动作、情绪温度、以及下一秒会把剧情推往的方向」必须两两互斥，让玩家一看就知道选 A / B / C 后面会走出三条完全不同的戏。',
+      '- 三条的开头动作与句式必须错开，不可共用相同开头词或重复同一句台词骨架。',
+      '- 每条 label 用 4–6 字直白点出具体选了什么走向（例如「顺势靠近」「反手试探」「借机抽身」），禁止笼统空泛的标签。',
       cleanHint
-        ? '三条候选都必须忠实落实 <player_hint> 里玩家给出的念头，但拉开三种语气火候（例如：轻描淡写 / 带刺拉扯 / 直球推进）。'
-        : '三条候选请拉开差异，给玩家真有得挑的三个接法：① 顺势接戏（最贴合玩家一贯脾气的自然反应）；② 拉扯试探（嘴硬、反问、试探或把张力推前半寸）；③ 换个路数（出人意料的破局、装乖、岔开话锋或干脆打直球）。'
+        ? [
+            '三条都必须忠实落实 <player_hint> 里玩家给出的核心念头，但在「执行方式与事态走向」上硬拉开 3 条截然不同的路数：',
+            '① 温和暗渡：顺势、克制、给彼此留台阶或暗戳戳把念头落下去（低对抗、偏升温/试探缓冲）；',
+            '② 带刺交锋：带情绪拉扯、反问、嘴硬或把压力抛给对方，借着这个念头把张力顶起来（高拉扯、博弈感）；',
+            '③ 干脆破局：直接放大动作、打直球摊牌或干脆换个出人意料的切入方式，一把改写当下节奏（强转折、出其不意）。',
+          ].join('\n')
+        : [
+            '三条必须分别代表以下 3 种互斥的剧情走向（保持玩家本人的打字手癖，但行为决定彻底不同）：',
+            '① 顺势推进（配合 / 靠近 / 接住球）：正面回应或接住对方抛来的话头与动作，把当前互动或关系往前再推一步；',
+            '② 反向拉扯（推拉 / 挑刺 / 反客为主）：不顺着对方预设的剧本走——质疑、反将一军、嘴硬试探或故意冷半拍，把主动权抢回来；',
+            '③ 跳脱破局（变轨 / 意外行动 / 另起新局）：彻底跳出眼前顺从或顶嘴的二选一，用出人意料的动作、突然岔开引入新变量、装乖卖惨或直接掀桌/抽身，把剧情拐向另一条岔路。',
+          ].join('\n')
     );
   }
 
