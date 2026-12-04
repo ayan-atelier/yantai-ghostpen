@@ -655,9 +655,9 @@ function renderSettingsBody(cfg) {
           <div class="yt-gp-field">
             <label>面板外观（遇透明/淡色酒馆美化看不清按钮时可切独立深浅色）</label>
             <div class="yt-gp-row" style="margin-top:4px;">
-              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'follow' ? 'is-active' : ''}" data-gp-theme="follow">跟随酒馆</button>
-              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'dark' ? 'is-active' : ''}" data-gp-theme="dark">墨砚深色</button>
-              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'light' ? 'is-active' : ''}" data-gp-theme="light">素纸浅色</button>
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'follow' ? 'is-active' : ''}" data-gp-set-theme="follow">跟随酒馆</button>
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'dark' ? 'is-active' : ''}" data-gp-set-theme="dark">墨砚深色</button>
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'light' ? 'is-active' : ''}" data-gp-set-theme="light">素纸浅色</button>
             </div>
           </div>
         </div>
@@ -977,7 +977,7 @@ function ensureSheetDom() {
 
   sheet.addEventListener('click', async e => {
     e.stopPropagation();
-    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode], [data-gp-placement], [data-gp-theme]');
+    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode], [data-gp-placement], [data-gp-set-theme]');
     if (!target) return;
 
     const act = target.dataset.gpAct;
@@ -1096,16 +1096,20 @@ function ensureSheetDom() {
 
     if (target.dataset.gpPlacement) {
       updateSettings({ triggerPlacement: target.dataset.gpPlacement });
-      const body = sheet.querySelector('.yt-gp-body');
-      if (body) body.innerHTML = renderSettingsBody(getSettings());
+      if (state.view === 'settings') {
+        const body = sheet.querySelector('.yt-gp-body');
+        if (body) body.innerHTML = renderSettingsBody(getSettings());
+      }
       schedulePositionCalibrate();
       return;
     }
 
-    if (target.dataset.gpTheme) {
-      updateSettings({ uiTheme: target.dataset.gpTheme });
-      const body = sheet.querySelector('.yt-gp-body');
-      if (body) body.innerHTML = renderSettingsBody(getSettings());
+    if (target.dataset.gpSetTheme) {
+      updateSettings({ uiTheme: target.dataset.gpSetTheme });
+      if (state.view === 'settings') {
+        const body = sheet.querySelector('.yt-gp-body');
+        if (body) body.innerHTML = renderSettingsBody(getSettings());
+      }
       schedulePositionCalibrate();
       return;
     }

@@ -344,6 +344,8 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
       closest(sel) {
         if (sel.includes('.yt-gp-head-actions') && classSet.has('yt-gp-head-actions')) return this;
         if (sel.includes('button') && this.tagName === 'BUTTON') return this;
+        if (sel.includes('[data-gp-set-theme]') && this.dataset.gpSetTheme) return this;
+        if (sel.includes('[data-gp-theme]') && (this.dataset.gpTheme || this.attributes['data-gp-theme'])) return this;
         return this.parentElement?.closest?.(sel) || null;
       },
       contains(node) {
@@ -542,20 +544,31 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
   assert.equal(rightSend.children[0], qrBtn);
   assert.equal(rightSend.children[1], sendBut);
 
-  // 4.6. 切换面板外观（墨砚深色 / 素纸浅色 / 跟随酒馆）同步 data-gp-theme 属性
+  // 4.6. 点击方向输入框绝不能误触 #yt-gp-sheet[data-gp-theme] 把设置页渲染出来
+  const hintInput = sheet.querySelector('.yt-gp-hint-input');
+  const bodyEl = sheet.querySelector('.yt-gp-body');
+  assert.ok(hintInput && bodyEl);
+  sheet.dispatchEvent({ type: 'click', target: hintInput, stopPropagation: noop });
+  assert.equal(
+    String(bodyEl.innerHTML || '').includes('yt-gp-settings'),
+    false,
+    '点击方向输入框时绝不能误把设置页渲染到正文区',
+  );
+
+  // 4.7. 切换面板外观（墨砚深色 / 素纸浅色 / 跟随酒馆）同步 data-gp-theme 属性
   const themeLightBtn = makeEl('button');
-  themeLightBtn.dataset.gpTheme = 'light';
+  themeLightBtn.dataset.gpSetTheme = 'light';
   sheet.dispatchEvent({ type: 'click', target: themeLightBtn, stopPropagation: noop });
   assert.equal(sheet.getAttribute('data-gp-theme'), 'light', '切换素纸浅色后浮窗立即应用浅色令牌');
   assert.equal(byId.get('yt-gp-trigger')?.getAttribute('data-gp-theme'), 'light');
 
   const themeDarkBtn = makeEl('button');
-  themeDarkBtn.dataset.gpTheme = 'dark';
+  themeDarkBtn.dataset.gpSetTheme = 'dark';
   sheet.dispatchEvent({ type: 'click', target: themeDarkBtn, stopPropagation: noop });
   assert.equal(sheet.getAttribute('data-gp-theme'), 'dark', '切换墨砚深色后浮窗立即应用深色令牌');
 
   const themeFollowBtn = makeEl('button');
-  themeFollowBtn.dataset.gpTheme = 'follow';
+  themeFollowBtn.dataset.gpSetTheme = 'follow';
   sheet.dispatchEvent({ type: 'click', target: themeFollowBtn, stopPropagation: noop });
   assert.equal(sheet.getAttribute('data-gp-theme'), 'follow');
 
