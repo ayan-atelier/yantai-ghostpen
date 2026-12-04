@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoGenerateOnOpen: false, // 默认点开先不自动生成，方便先留一句方向再点生成
   autoSendOnPick: false, // 点候选卡片后直接发送（躺平模式）
   triggerPlacement: 'right_send', // 'right_send' (发送键旁) | 'left_send' (菜单键旁) | 'floating' (独立浮标)
+  uiTheme: 'follow', // 'follow' (跟随酒馆/伴侣) | 'dark' (独立墨砚深色) | 'light' (独立素纸浅色)
   userSampleCount: 12, // 采样当前聊天最近多少条 User 输入
   recentContextTurns: 6, // 参考最近多少条对话消息（含双方）
   includePersona: true, // 是否带入当前玩家人设
@@ -56,6 +57,9 @@ export function normalizeSettings(raw = {}) {
   const triggerPlacement = ['right_send', 'left_send', 'floating'].includes(src.triggerPlacement)
     ? src.triggerPlacement
     : DEFAULT_SETTINGS.triggerPlacement;
+  const uiTheme = ['follow', 'dark', 'light'].includes(src.uiTheme)
+    ? src.uiTheme
+    : DEFAULT_SETTINGS.uiTheme;
 
   // 从 v1 旧默认值无感迁移：避免早先存盘过的用户继续被 45s / 1200 token 卡断
   const rawTimeout =
@@ -86,6 +90,7 @@ export function normalizeSettings(raw = {}) {
     autoGenerateOnOpen: Boolean(src.autoGenerateOnOpen),
     autoSendOnPick: Boolean(src.autoSendOnPick),
     triggerPlacement,
+    uiTheme,
     userSampleCount: clampInt(src.userSampleCount, 3, 24, DEFAULT_SETTINGS.userSampleCount),
     recentContextTurns: clampInt(src.recentContextTurns, 2, 14, DEFAULT_SETTINGS.recentContextTurns),
     includePersona: src.includePersona !== false,

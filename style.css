@@ -10,17 +10,63 @@
 #yt-gp-trigger,
 #yt-gp-sheet,
 #yt-gp-ext-drawer {
-  --yt-gp-surface-raw: var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.94));
-  --yt-gp-surface: color-mix(in srgb, var(--yt-gp-surface-raw) 90%, var(--SmartThemeChatTintColor, #16161a));
-  --yt-gp-card: color-mix(in srgb, var(--SmartThemeChatTintColor, rgba(128, 128, 128, 0.12)) 76%, transparent);
-  --yt-gp-ink: var(--SmartThemeBodyColor, #ece8df);
-  --yt-gp-muted: color-mix(in srgb, var(--yt-gp-ink) 58%, transparent);
-  --yt-gp-line: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  --yt-gp-accent: var(--SmartThemeUnderlineColor, var(--SmartThemeQuoteColor, #d4b98c));
-  --yt-gp-accent-soft: color-mix(in srgb, var(--yt-gp-accent) 15%, transparent);
+  --yt-gp-surface-raw: var(--stm-surface, var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.94)));
+  --yt-gp-surface: var(--stm-surface, color-mix(in srgb, var(--yt-gp-surface-raw) 92%, var(--SmartThemeChatTintColor, #16161a)));
+  --yt-gp-card: var(--stm-card-bg, color-mix(in srgb, var(--SmartThemeChatTintColor, rgba(128, 128, 128, 0.14)) 78%, transparent));
+  --yt-gp-field: var(--stm-field-bg, var(--yt-gp-card));
+  --yt-gp-ink: var(--stm-ink, var(--SmartThemeBodyColor, #ece8df));
+  --yt-gp-muted: var(--stm-muted, color-mix(in srgb, var(--yt-gp-ink) 64%, transparent));
+  /* 避开某些极简美化把 --SmartThemeBorderColor 设为透明导致按钮隐身，优先走伴侣变量并按文字色兜底 */
+  --yt-gp-line: var(--stm-border, color-mix(in srgb, var(--yt-gp-ink) 22%, transparent));
+  --yt-gp-accent: var(--stm-accent, var(--SmartThemeQuoteColor, var(--SmartThemeUnderlineColor, #d4b98c)));
+  --yt-gp-accent-soft: color-mix(in srgb, var(--yt-gp-accent) 16%, transparent);
+  --yt-gp-btn-bg: color-mix(in srgb, var(--yt-gp-ink) 6%, transparent);
+  --yt-gp-btn-bg-hover: color-mix(in srgb, var(--yt-gp-accent) 15%, transparent);
   --yt-gp-ok: #4ec994;
   --yt-gp-warn: #e0af68;
   --yt-gp-err: #f07178;
+}
+
+/* 独立墨砚深色模式（与 SillyTavern 伴侣深色完全同源，免疫透明/极淡酒馆美化） */
+#yt-gp-sheet[data-gp-theme="dark"],
+#yt-gp-trigger.is-floating[data-gp-theme="dark"] {
+  --yt-gp-surface: rgba(25, 27, 34, 0.97);
+  --yt-gp-card: #22252e;
+  --yt-gp-field: #161820;
+  --yt-gp-ink: #eef0f5;
+  --yt-gp-muted: #a5acb9;
+  --yt-gp-line: rgba(255, 255, 255, 0.16);
+  --yt-gp-accent: #88a8d8;
+  --yt-gp-accent-soft: rgba(136, 168, 216, 0.18);
+  --yt-gp-btn-bg: rgba(255, 255, 255, 0.065);
+  --yt-gp-btn-bg-hover: rgba(136, 168, 216, 0.2);
+  --yt-gp-ok: #52cc97;
+  --yt-gp-warn: #e5b567;
+  --yt-gp-err: #f2777a;
+  color-scheme: dark;
+}
+
+/* 独立素纸浅色模式（与 SillyTavern 伴侣浅色完全同源，高对比清晰可读） */
+#yt-gp-sheet[data-gp-theme="light"],
+#yt-gp-trigger.is-floating[data-gp-theme="light"] {
+  --yt-gp-surface: rgba(247, 245, 240, 0.98);
+  --yt-gp-card: #ffffff;
+  --yt-gp-field: #ffffff;
+  --yt-gp-ink: #23262e;
+  --yt-gp-muted: #5d6574;
+  --yt-gp-line: rgba(35, 38, 46, 0.18);
+  --yt-gp-accent: #4a6fa5;
+  --yt-gp-accent-soft: rgba(74, 111, 165, 0.14);
+  --yt-gp-btn-bg: rgba(35, 38, 46, 0.055);
+  --yt-gp-btn-bg-hover: rgba(74, 111, 165, 0.16);
+  --yt-gp-ok: #25855a;
+  --yt-gp-warn: #b7791f;
+  --yt-gp-err: #c53030;
+  color-scheme: light;
+}
+
+#yt-gp-sheet[data-gp-theme="light"] {
+  box-shadow: 0 12px 32px rgba(24, 28, 36, 0.16);
 }
 
 /* 输入框触发按钮（div[role=button] 且追加于容器末尾 + order:-1 视觉左移，零抢占 QR 助手 :first-child / + #send_but 槽位） */
@@ -160,11 +206,19 @@
   -webkit-user-select: none;
 }
 
-/* 移动端性能模式同步卸除大浮层毛玻璃并保证高可读底色 */
+/* 移动端性能模式同步卸除大浮层毛玻璃并保证高可读底色（浅色独立主题保持素纸实底不被压黑） */
 body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  background: color-mix(in srgb, var(--yt-gp-surface-raw) 96%, #141418);
+  background: var(--yt-gp-surface);
+}
+
+body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet[data-gp-theme="light"] {
+  background: #f7f5f0;
+}
+
+body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet[data-gp-theme="dark"] {
+  background: #191b22;
 }
 
 /* 折叠态：仅保留纤薄可拖动标题条，方便完整查看背后剧情正文 */
@@ -260,7 +314,7 @@ body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
   padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--yt-gp-line);
-  background: transparent;
+  background: var(--yt-gp-btn-bg);
   color: var(--yt-gp-ink);
   font-family: inherit;
   font-size: 12px;
@@ -288,6 +342,7 @@ body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
 .yt-gp-btn:hover,
 .yt-gp-pill:hover {
   border-color: var(--yt-gp-accent);
+  background: var(--yt-gp-btn-bg-hover);
   color: var(--yt-gp-accent);
 }
 
@@ -332,7 +387,7 @@ body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--yt-gp-line);
-  background: var(--yt-gp-card);
+  background: var(--yt-gp-field);
   color: var(--yt-gp-ink);
   font-family: inherit;
   font-size: 13px;
@@ -439,18 +494,19 @@ body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--yt-gp-line);
-  background: transparent;
-  color: var(--yt-gp-muted);
+  background: var(--yt-gp-btn-bg);
+  color: var(--yt-gp-ink);
   font-family: inherit;
   font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
-  transition: border-color 0.14s ease, color 0.14s ease;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
 .yt-gp-card-op:hover {
   border-color: var(--yt-gp-accent);
+  background: var(--yt-gp-btn-bg-hover);
   color: var(--yt-gp-accent);
 }
 
@@ -628,7 +684,7 @@ body.stm-turbo-mobile #yt-gp-sheet.yt-gp-sheet {
   width: 100%;
   border-radius: 6px;
   border: 1px solid var(--yt-gp-line);
-  background: var(--yt-gp-card);
+  background: var(--yt-gp-field);
   color: var(--yt-gp-ink);
   font-family: inherit;
   font-size: 13px;

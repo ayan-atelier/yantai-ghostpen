@@ -92,8 +92,21 @@ function updateSettings(patch) {
     ctx.saveSettingsDebounced?.();
   }
   syncTriggerVisibility();
+  syncSheetTheme();
   syncExtDrawerCheckbox();
   return next;
+}
+
+function syncSheetTheme() {
+  const mode = getSettings().uiTheme || 'follow';
+  const sheet = document.getElementById(SHEET_ID);
+  if (sheet) {
+    sheet.setAttribute('data-gp-theme', mode);
+  }
+  const trigger = document.getElementById(TRIGGER_ID);
+  if (trigger) {
+    trigger.setAttribute('data-gp-theme', mode);
+  }
 }
 
 function notify(msg, type = 'info') {
@@ -278,6 +291,7 @@ function syncTriggerVisibility() {
     return;
   }
   applyTriggerPlacementClass(existing, cfg.triggerPlacement);
+  existing.setAttribute('data-gp-theme', cfg.uiTheme || 'follow');
   existing.style.display = '';
   existing.classList.toggle('is-open', state.open);
   existing.classList.toggle('is-loading', state.loading);
@@ -610,6 +624,16 @@ function renderSettingsBody(cfg) {
         </div>
         <div class="yt-gp-row">
           <div class="yt-gp-field">
+            <label>面板外观（遇透明/淡色酒馆美化看不清按钮时可切独立深浅色）</label>
+            <div class="yt-gp-row" style="margin-top:4px;">
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'follow' ? 'is-active' : ''}" data-gp-theme="follow">跟随酒馆</button>
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'dark' ? 'is-active' : ''}" data-gp-theme="dark">墨砚深色</button>
+              <button type="button" class="yt-gp-pill ${cfg.uiTheme === 'light' ? 'is-active' : ''}" data-gp-theme="light">素纸浅色</button>
+            </div>
+          </div>
+        </div>
+        <div class="yt-gp-row">
+          <div class="yt-gp-field">
             <label>图标位置（与 QR 助手或特殊底栏美化冲突时可切换）</label>
             <div class="yt-gp-row" style="margin-top:4px;">
               <button type="button" class="yt-gp-pill ${cfg.triggerPlacement === 'right_send' ? 'is-active' : ''}" data-gp-placement="right_send">发送键旁</button>
@@ -718,6 +742,7 @@ function renderSheet() {
   const chan = resolveChannelStatus(cfg);
 
   sheet.classList.toggle('is-collapsed', state.collapsed);
+  sheet.setAttribute('data-gp-theme', cfg.uiTheme || 'follow');
   renderSheetHead();
 
   const hintBar = sheet.querySelector('.yt-gp-hint-bar');
@@ -920,7 +945,7 @@ function ensureSheetDom() {
 
   sheet.addEventListener('click', async e => {
     e.stopPropagation();
-    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode], [data-gp-placement]');
+    const target = e.target?.closest?.('button, [data-gp-pick], [data-gp-apimode], [data-gp-placement], [data-gp-theme]');
     if (!target) return;
 
     const act = target.dataset.gpAct;
@@ -1035,6 +1060,14 @@ function ensureSheetDom() {
 
     if (target.dataset.gpPlacement) {
       updateSettings({ triggerPlacement: target.dataset.gpPlacement });
+      const body = sheet.querySelector('.yt-gp-body');
+      if (body) body.innerHTML = renderSettingsBody(getSettings());
+      schedulePositionCalibrate();
+      return;
+    }
+
+    if (target.dataset.gpTheme) {
+      updateSettings({ uiTheme: target.dataset.gpTheme });
       const body = sheet.querySelector('.yt-gp-body');
       if (body) body.innerHTML = renderSettingsBody(getSettings());
       schedulePositionCalibrate();
@@ -1250,6 +1283,7 @@ function mountTriggerButton() {
   btn.setAttribute('aria-label', '砚台 · 替笔');
   btn.innerHTML = SVG.quill;
   applyTriggerPlacementClass(btn, placement);
+  btn.setAttribute('data-gp-theme', cfg.uiTheme || 'follow');
   bindTriggerTap(btn);
 
   host.appendChild(btn);
@@ -1265,6 +1299,8 @@ function syncExtDrawerCheckbox() {
   if (cb) cb.checked = cfg.enabled;
   const sel = document.getElementById('yt-gp-ext-placement');
   if (sel) sel.value = cfg.triggerPlacement;
+  const themeSel = document.getElementById('yt-gp-ext-theme');
+  if (themeSel) themeSel.value = cfg.uiTheme;
 }
 
 function mountExtensionDrawer() {
@@ -1288,6 +1324,14 @@ function mountExtensionDrawer() {
           <span>显示「替笔」触发图标</span>
         </label>
         <div class="yt-gp-row" style="align-items:center;gap:8px;">
+          <label for="yt-gp-ext-theme" style="font-size:12px;opacity:.82;white-space:nowrap;">面板外观</label>
+          <select id="yt-gp-ext-theme" class="text_pole" style="flex:1;min-width:0;">
+            <option value="follow" ${cfg.uiTheme === 'follow' ? 'selected' : ''}>跟随酒馆 / 伴侣（默认）</option>
+            <option value="dark" ${cfg.uiTheme === 'dark' ? 'selected' : ''}>墨砚深色（独立高对比）</option>
+            <option value="light" ${cfg.uiTheme === 'light' ? 'selected' : ''}>素纸浅色（独立高对比）</option>
+          </select>
+        </div>
+        <div class="yt-gp-row" style="align-items:center;gap:8px;">
           <label for="yt-gp-ext-placement" style="font-size:12px;opacity:.82;white-space:nowrap;">图标位置</label>
           <select id="yt-gp-ext-placement" class="text_pole" style="flex:1;min-width:0;">
             <option value="right_send" ${cfg.triggerPlacement === 'right_send' ? 'selected' : ''}>发送键旁（默认）</option>
@@ -1305,6 +1349,9 @@ function mountExtensionDrawer() {
   wrap.querySelector('#yt-gp-ext-enabled')?.addEventListener('change', e => {
     updateSettings({ enabled: e.target.checked });
     if (!e.target.checked) closeSheet();
+  });
+  wrap.querySelector('#yt-gp-ext-theme')?.addEventListener('change', e => {
+    updateSettings({ uiTheme: e.target.value });
   });
   wrap.querySelector('#yt-gp-ext-placement')?.addEventListener('change', e => {
     updateSettings({ triggerPlacement: e.target.value });

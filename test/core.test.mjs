@@ -132,17 +132,21 @@ test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback n
 test('normalizeSettings clamps bounds safely, supports 0s unlimited timeout, and migrates v1 45s/1200 defaults', () => {
   assert.equal(DEFAULT_SETTINGS.autoGenerateOnOpen, false);
   assert.equal(DEFAULT_SETTINGS.triggerPlacement, 'right_send');
+  assert.equal(DEFAULT_SETTINGS.uiTheme, 'follow');
   assert.equal(DEFAULT_SETTINGS.timeoutSeconds, 180);
   assert.equal(DEFAULT_SETTINGS.maxTokens, 4096);
 
-  const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad', triggerPlacement: 'bad' });
+  const s = normalizeSettings({ userSampleCount: 999, recentContextTurns: 0, temperature: 5, apiMode: 'bad', triggerPlacement: 'bad', uiTheme: 'bad' });
   assert.equal(s.userSampleCount, 24);
   assert.equal(s.recentContextTurns, 2);
   assert.equal(s.temperature, 1.5);
   assert.equal(s.apiMode, 'st_mate_aux');
   assert.equal(s.triggerPlacement, 'right_send');
+  assert.equal(s.uiTheme, 'follow');
   assert.equal(normalizeSettings({ triggerPlacement: 'left_send' }).triggerPlacement, 'left_send');
   assert.equal(normalizeSettings({ triggerPlacement: 'floating' }).triggerPlacement, 'floating');
+  assert.equal(normalizeSettings({ uiTheme: 'dark' }).uiTheme, 'dark');
+  assert.equal(normalizeSettings({ uiTheme: 'light' }).uiTheme, 'light');
   assert.equal(s.autoGenerateOnOpen, false);
   assert.equal(s.timeoutSeconds, 180);
   assert.equal(s.maxTokens, 4096);
@@ -488,6 +492,23 @@ test('mobile tap opens sheet once without auto-generating, drag moves sheet, and
   assert.ok(byId.get('yt-gp-trigger'), '重新开启后自动复原挂载');
   assert.equal(rightSend.children[0], qrBtn);
   assert.equal(rightSend.children[1], sendBut);
+
+  // 4.6. 切换面板外观（墨砚深色 / 素纸浅色 / 跟随酒馆）同步 data-gp-theme 属性
+  const themeLightBtn = makeEl('button');
+  themeLightBtn.dataset.gpTheme = 'light';
+  sheet.dispatchEvent({ type: 'click', target: themeLightBtn, stopPropagation: noop });
+  assert.equal(sheet.getAttribute('data-gp-theme'), 'light', '切换素纸浅色后浮窗立即应用浅色令牌');
+  assert.equal(byId.get('yt-gp-trigger')?.getAttribute('data-gp-theme'), 'light');
+
+  const themeDarkBtn = makeEl('button');
+  themeDarkBtn.dataset.gpTheme = 'dark';
+  sheet.dispatchEvent({ type: 'click', target: themeDarkBtn, stopPropagation: noop });
+  assert.equal(sheet.getAttribute('data-gp-theme'), 'dark', '切换墨砚深色后浮窗立即应用深色令牌');
+
+  const themeFollowBtn = makeEl('button');
+  themeFollowBtn.dataset.gpTheme = 'follow';
+  sheet.dispatchEvent({ type: 'click', target: themeFollowBtn, stopPropagation: noop });
+  assert.equal(sheet.getAttribute('data-gp-theme'), 'follow');
 
   // 5. Clean teardown via onDisable
   mod.onDisable();
