@@ -8,6 +8,7 @@ import {
   clampSheetPosition,
   collectRecentStoryContext,
   collectUserStyleSamples,
+  computeSampleFingerprint,
   computeSheetPosition,
   normalizeSettings,
   parseCandidates,
@@ -73,6 +74,51 @@ test('analyzeUserStyle detects parenthesis habit and quote-less dialogue', () =>
   const profile = analyzeUserStyle(samples);
   assert.ok(profile.summary.includes('中文全角括号（）'));
   assert.ok(profile.summary.includes('不套双引号'));
+
+  // 中文方头括号【】必须被精准识别，绝不再误判成「极少用括号」
+  const cnSquareSamples = [
+    '【清砚下意识缩了缩脖子，把披肩拢紧】谢谢大姐，身上倒是不烧了。',
+    '【她把手里那半瓣青橘塞进嘴里，酸得微微眯眼】大概是屋里闷久了。',
+    '【清砚还有些不好意思】淮安，明早真的能走吗？',
+  ];
+  const squareProfile = analyzeUserStyle(cnSquareSamples);
+  assert.ok(squareProfile.summary.includes('中文方头括号【】'), '准确识别【】方头括号手癖');
+  assert.equal(squareProfile.summary.includes('极少用括号'), false, '绝不反向输出极少用括号的错误指纹');
+});
+
+test('collectUserStyleSamples prevents self-cannibalism by prioritizing human-typed messages over ghostpen outputs', () => {
+  const gp1 = '【心里微微发怵，只好低头顺从】好吧，都听你的。';
+  const gp2 = '【有些不好意思反驳，勉强笑了笑】嗯，那我就先回去了。';
+  const gp3 = '【垂下眼帘轻轻点头】知道了，不打扰你。';
+  const gp4 = '【缩了缩肩膀小声应道】那行，明早见。';
+  const human1 = '【翻了个白眼直接把茶杯推回去】少跟我打哑谜，有话直说。';
+  const human2 = '【拎起包就往门口走】这事儿我不管了，爱咋咋地。';
+  const human3 = '【挑眉盯着他笑了一声】你猜我信不信你这套说辞？';
+  const human4 = '【顺手把门反锁】今天不把账算清楚谁也别想出门。';
+
+  const chat = [
+    { is_user: true, mes: human1 },
+    { is_user: true, mes: human2 },
+    { is_user: true, mes: human3 },
+    { is_user: true, mes: human4 },
+    { is_user: true, mes: gp1 },
+    { is_user: true, mes: gp2 },
+    { is_user: true, mes: gp3 },
+    { is_user: true, mes: gp4 },
+  ];
+  const selfFps = new Set([gp1, gp2, gp3, gp4].map(computeSampleFingerprint));
+  const res = collectUserStyleSamples(chat, { userSampleCount: 4, selfFingerprints: selfFps });
+  assert.equal(res.humanSampleCount, 4, '连用 4 轮替笔后仍优先采满玩家亲手敲过的 4 条楼层');
+  assert.equal(res.skippedSelfCount, 4, '跳过 4 条替笔自产楼层防止自噬退化');
+  assert.ok(res.samples.every(s => !selfFps.has(computeSampleFingerprint(s))));
+
+  // 若玩家把替笔草稿改写过再发送，指纹变化后会当成玩家手写保留
+  const editedGp = '【翻了个白眼】少来这套，明早见！';
+  const resEdited = collectUserStyleSamples([...chat, { is_user: true, mes: editedGp }], {
+    userSampleCount: 4,
+    selfFingerprints: selfFps,
+  });
+  assert.ok(resEdited.samples.includes(editedGp));
 });
 
 test('buildGhostpenMessages embeds samples, recent context, and optional hint', () => {
@@ -92,9 +138,11 @@ test('buildGhostpenMessages embeds samples, recent context, and optional hint', 
   });
   assert.equal(built.messages.length, 2);
   assert.ok(built.messages[0].content.includes('三分支强差异硬规'));
+  assert.ok(built.messages[0].content.includes('被动受气/窝囊内耗腔'));
   assert.ok(built.messages[0].content.includes('温和暗渡'));
   assert.ok(built.messages[0].content.includes('带刺交锋'));
   assert.ok(built.messages[0].content.includes('干脆破局'));
+  assert.equal(built.messages[1].content.includes('<scene_partner'), false, '不再截主卡简介防多 AU 串台');
   assert.ok(built.messages[1].content.includes('<user_style_samples count="1">'));
   assert.ok(built.messages[1].content.includes('装晕赖着不开门'));
   assert.ok(built.messages[1].content.includes('急促的敲门声'));
@@ -110,6 +158,7 @@ test('buildGhostpenMessages embeds samples, recent context, and optional hint', 
   assert.ok(builtNoHint.messages[0].content.includes('顺势推进'));
   assert.ok(builtNoHint.messages[0].content.includes('反向拉扯'));
   assert.ok(builtNoHint.messages[0].content.includes('跳脱破局'));
+  assert.ok(builtNoHint.messages[0].content.includes('大动作推进节奏'));
 });
 
 test('parseCandidates handles clean JSON, fenced JSON with think tag, fallback numbered list, and single mode', () => {

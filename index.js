@@ -12,9 +12,12 @@
 import {
   DEFAULT_SETTINGS,
   EXTENSION_KEY,
+  MAX_SELF_FINGERPRINTS,
+  SELF_FINGERPRINT_STORAGE_KEY,
   buildGhostpenMessages,
   clampSheetPosition,
   collectUserStyleSamples,
+  computeSampleFingerprint,
   computeSheetPosition,
   normalizeSettings,
   parseCandidates,
@@ -154,6 +157,34 @@ function getChatSignature() {
   return `${chatId}|${chat.length}|${last?.send_date || ''}|${String(last?.mes || '').length}`;
 }
 
+function readSelfFingerprints() {
+  try {
+    const raw = globalThis.localStorage?.getItem?.(SELF_FINGERPRINT_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter(v => typeof v === 'string' && v) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function recordSelfFingerprint(text) {
+  const fp = computeSampleFingerprint(text);
+  if (!fp) return;
+  try {
+    const raw = globalThis.localStorage?.getItem?.(SELF_FINGERPRINT_STORAGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(list) ? list.filter(v => typeof v === 'string' && v && v !== fp) : [];
+    next.push(fp);
+    if (next.length > MAX_SELF_FINGERPRINTS) {
+      next.splice(0, next.length - MAX_SELF_FINGERPRINTS);
+    }
+    globalThis.localStorage?.setItem?.(SELF_FINGERPRINT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // 忽略隐私模式或配额受限
+  }
+}
+
 function getActiveChatPayload() {
   const ctx = getCtx();
   if (!ctx) return null;
@@ -163,7 +194,7 @@ function getActiveChatPayload() {
   const charObj = charId !== undefined && charId !== null ? ctx.characters?.[charId] : null;
   const charName = String(ctx.name2 || charObj?.name || '对方').trim() || '对方';
 
-  // 读取玩家当前人设描述（兼容 SillyTavern 多版本位置）
+  // 读取玩家当前人设描述（兼容 SillyTavern 多版本位置；不再截主卡简介防多 AU 串台）
   const userPersona = String(
     ctx.powerUserSettings?.persona_description ||
     globalThis.power_user?.persona_description ||
@@ -171,10 +202,7 @@ function getActiveChatPayload() {
     ''
   ).trim();
 
-  const charDesc = String(charObj?.description || charObj?.data?.description || '').trim();
-  const charSummary = charDesc ? charDesc.replace(/\s+/g, ' ').slice(0, 300) : '';
-
-  return { ctx, chat, userName, charName, userPersona, charSummary };
+  return { ctx, chat, userName, charName, userPersona };
 }
 
 function resolveChannelStatus(cfg) {
@@ -303,6 +331,7 @@ function applyCandidateToInput(text, shouldSend = false) {
     notify('未找到酒馆输入框。', 'warning');
     return;
   }
+  recordSelfFingerprint(text);
   textarea.value = text;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
@@ -369,8 +398,8 @@ async function runGeneration(overrideMode = '') {
       userName: pack.userName,
       charName: pack.charName,
       userPersona: pack.userPersona,
-      charSummary: pack.charSummary,
       settings: cfg,
+      selfFingerprints: readSelfFingerprints(),
       hint: state.hint,
       mode,
     });
@@ -705,7 +734,10 @@ function renderSheetHead() {
 
   const cfg = getSettings();
   const pack = getActiveChatPayload();
-  const samplePack = collectUserStyleSamples(pack?.chat || [], cfg);
+  const samplePack = collectUserStyleSamples(pack?.chat || [], {
+    ...cfg,
+    selfFingerprints: readSelfFingerprints(),
+  });
 
   const sampleText = state.collapsed && state.candidates.length > 0
     ? `${state.candidates.length} 条候选 · 点右侧展开`
@@ -1010,7 +1042,11 @@ function ensureSheetDom() {
     }
     if (act === 'capture-pinned') {
       const pack = getActiveChatPayload();
-      const samplePack = collectUserStyleSamples(pack?.chat || [], { userSampleCount: 5, pinnedSamples: '' });
+      const samplePack = collectUserStyleSamples(pack?.chat || [], {
+        userSampleCount: 5,
+        pinnedSamples: '',
+        selfFingerprints: readSelfFingerprints(),
+      });
       if (!samplePack.chatSampleCount) {
         notify('当前聊天里还没有你的发言可供采集。', 'warning');
         return;

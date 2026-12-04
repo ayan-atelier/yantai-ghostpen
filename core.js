@@ -13,6 +13,9 @@ export const EXTENSION_KEY = 'yantai_ghostpen';
 
 export const SETTINGS_VERSION = 2;
 
+export const SELF_FINGERPRINT_STORAGE_KEY = 'yt_gp_self_fingerprints_v1';
+export const MAX_SELF_FINGERPRINTS = 80;
+
 export const DEFAULT_SETTINGS = Object.freeze({
   settingsVersion: SETTINGS_VERSION,
   enabled: true,
@@ -194,13 +197,38 @@ function isRealUserMessage(m) {
 }
 
 /**
+ * 计算用户/替笔文本的轻量标准化指纹（仅存长度与双哈希，绝不落盘明文）。
+ * 用于识别“替笔原样填入后发出的楼层”，避免连用多轮替笔产生样本自噬循环；
+ * 若玩家对替笔草稿做过明显改写再发，指纹不同，自然会保留为玩家本人风格。
+ */
+export function computeSampleFingerprint(raw = '') {
+  const norm = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!norm) return '';
+  let h1 = 2166136261;
+  let h2 = 5381;
+  for (let i = 0; i < norm.length; i += 1) {
+    const ch = norm.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 16777619) >>> 0;
+    h2 = ((h2 << 5) + h2 + ch) >>> 0;
+  }
+  return `${norm.length}:${h1.toString(36)}:${h2.toString(36)}`;
+}
+
+/**
  * 采集玩家本人在当前聊天中的历史输入样本（主）+ 可选固定底样（辅）。
+ * 防样本自噬：传入 `selfFingerprints` 时优先采集玩家亲手敲过的楼层，跳过替笔自产楼层；
+ * 仅当玩家手敲样本与固定底样合计仍不足 4 条时，才回退借用少量替笔旧楼兜底。
  */
 export function collectUserStyleSamples(chat = [], options = {}) {
   const maxCount = clampInt(options.userSampleCount, 3, 24, DEFAULT_SETTINGS.userSampleCount);
   const pinnedList = parsePinnedSamples(options.pinnedSamples || '');
+  const selfSet = options.selfFingerprints instanceof Set
+    ? options.selfFingerprints
+    : new Set(Array.isArray(options.selfFingerprints) ? options.selfFingerprints : []);
 
-  const rawUserMsgs = [];
+  const humanRawMsgs = [];
+  const selfRawMsgs = [];
   if (Array.isArray(chat)) {
     for (let i = 0; i < chat.length; i++) {
       const m = chat[i];
@@ -208,17 +236,23 @@ export function collectUserStyleSamples(chat = [], options = {}) {
       const rawText = m.mes || (Array.isArray(m.swipes) ? m.swipes[m.swipe_id ?? 0] : '');
       const body = String(rawText || '').trim();
       if (!isUsableUserSample(body)) continue;
-      rawUserMsgs.push(body);
+      const fp = selfSet.size > 0 ? computeSampleFingerprint(body) : '';
+      if (fp && selfSet.has(fp)) {
+        selfRawMsgs.push(body);
+      } else {
+        humanRawMsgs.push(body);
+      }
     }
   }
 
+  const trimSample = s => (s.length > 420 ? `${s.slice(0, 420)}…` : s);
   // 优先挑字数 >= 4 的实质输入，避免“。”“继续”冲淡样本；若玩家本来就偏极短句则保留全部
-  const substantial = rawUserMsgs.filter(s => s.replace(/\s+/g, '').length >= 4);
-  const chatPool = substantial.length >= 2 ? substantial : rawUserMsgs;
-  const fromChat = chatPool.slice(-maxCount).map(s => (s.length > 420 ? `${s.slice(0, 420)}…` : s));
+  const humanSubstantial = humanRawMsgs.filter(s => s.replace(/\s+/g, '').length >= 4);
+  const humanPool = humanSubstantial.length >= 2 ? humanSubstantial : humanRawMsgs;
+  const fromHuman = humanPool.slice(-maxCount).map(trimSample);
 
-  // 当当前存档玩家发言不足 4 条时，顺手用固定底样补足语感
-  let samples = [...fromChat];
+  // 当当前存档玩家手敲发言不足 4 条时，优先用固定语感底样补足（不被替笔自产样本抢位）
+  let samples = [...fromHuman];
   let pinnedUsed = 0;
   if (samples.length < 4 && pinnedList.length > 0) {
     const need = Math.min(pinnedList.length, Math.max(4, maxCount) - samples.length);
@@ -227,9 +261,22 @@ export function collectUserStyleSamples(chat = [], options = {}) {
     pinnedUsed = supplement.length;
   }
 
+  // 极端兜底：全程几乎都用替笔且未设固定底样时，最多借用少量替笔旧楼凑够 4 条参考
+  let selfFallbackUsed = 0;
+  if (samples.length < Math.min(4, maxCount) && selfRawMsgs.length > 0) {
+    const selfSub = selfRawMsgs.filter(s => s.replace(/\s+/g, '').length >= 4);
+    const selfPool = selfSub.length >= 2 ? selfSub : selfRawMsgs;
+    const need = Math.min(4, maxCount) - samples.length;
+    const fallback = selfPool.slice(-need).map(trimSample);
+    samples = [...fallback, ...samples];
+    selfFallbackUsed = fallback.length;
+  }
+
   return {
     samples,
-    chatSampleCount: fromChat.length,
+    chatSampleCount: fromHuman.length + selfFallbackUsed,
+    humanSampleCount: fromHuman.length,
+    skippedSelfCount: Math.max(0, selfRawMsgs.length - selfFallbackUsed),
     pinnedUsed,
     totalCount: samples.length,
   };
@@ -253,7 +300,20 @@ export function analyzeUserStyle(samples = []) {
   const minTarget = Math.max(10, Math.round(avgLen * 0.6));
   const maxTarget = Math.max(minTarget + 25, Math.min(360, Math.round(avgLen * 1.4)));
 
-  const cnParenRate = samples.filter(s => /[（(][^）)\n]+[）)]/.test(s)).length / samples.length;
+  const bracketStats = [
+    { label: '中文方头括号【】', re: /【[^】\n]+】/ },
+    { label: '中文全角括号（）', re: /（[^）\n]+）/ },
+    { label: '英文圆括号()', re: /\([^()\n]+\)/ },
+    { label: '英文方括号[]', re: /\[[^\[\]\n]+\]/ },
+  ].map(item => ({
+    ...item,
+    count: samples.filter(s => item.re.test(s)).length,
+  }));
+  const bracketRate = samples.filter(s => bracketStats.some(b => b.re.test(s))).length / samples.length;
+  const dominantBracket = bracketStats.reduce(
+    (best, cur) => (cur.count > best.count ? cur : best),
+    { label: '括号', count: 0 },
+  );
   const quoteRate = samples.filter(s => /[“”「」『』"]/.test(s)).length / samples.length;
   const firstPersonRate = samples.filter(s => /我/.test(s)).length / samples.length;
   const multiLineRate = samples.filter(s => /\n/.test(s)).length / samples.length;
@@ -261,11 +321,10 @@ export function analyzeUserStyle(samples = []) {
   const traits = [];
   traits.push(`字数习惯：平均约 ${avgLen} 字，单条控制在 ${minTarget}–${maxTarget} 字左右最像本人`);
 
-  if (cnParenRate >= 0.4) {
-    const prefersFullWidth = samples.some(s => /（[^）]+）/.test(s));
-    traits.push(`括号习惯：常用${prefersFullWidth ? '中文全角括号（）' : '括号()'}夹带动作、神态或内心戏`);
-  } else if (cnParenRate > 0) {
-    traits.push('括号习惯：偶尔用括号补充动作或心里话，不必每句硬塞');
+  if (bracketRate >= 0.4) {
+    traits.push(`括号习惯：常用${dominantBracket.label}夹带动作、神态或内心戏（请严格保持同款括号符号，绝不擅自换成其他括号）`);
+  } else if (bracketRate > 0) {
+    traits.push(`括号习惯：偶尔用${dominantBracket.label}补充动作或心里话，不必每句硬塞`);
   } else {
     traits.push('括号习惯：极少用括号，直接平铺叙述或开口说话');
   }
@@ -330,8 +389,8 @@ export function buildGhostpenMessages({
   userName = '你',
   charName = '对方',
   userPersona = '',
-  charSummary = '',
   settings = DEFAULT_SETTINGS,
+  selfFingerprints = null,
   hint = '',
   mode = '',
 } = {}) {
@@ -339,7 +398,7 @@ export function buildGhostpenMessages({
   const runMode = mode === 'single' || mode === 'multi' ? mode : cfg.mode;
   const cleanHint = String(hint || '').trim().slice(0, 300);
 
-  const samplePack = collectUserStyleSamples(chat, cfg);
+  const samplePack = collectUserStyleSamples(chat, { ...cfg, selfFingerprints });
   const styleProfile = analyzeUserStyle(samplePack.samples);
   const contextTurns = collectRecentStoryContext(chat, cfg.recentContextTurns);
 
@@ -347,10 +406,10 @@ export function buildGhostpenMessages({
     `你现在是「替笔」助手，唯一任务是模仿玩家本人（${userName}）的真实打字手癖与接戏思路，替玩家拟写下一条要发给 ${charName} 的 RP 回复。`,
     '',
     '核心铁律：',
-    '1. 你在演“正在玩文字互动的这位玩家本人”，绝不是在写 AI 小说旁白。务必优先照着 <user_style_samples> 里的句长、标点、口语温度、吐槽习惯、括号内心戏比例与嘴硬/软硬分寸去写，做到像玩家亲手敲出来的。',
-    '2. 绝不写成工整华丽的 AI 文艺散文，绝不套用“深吸一口气”“目光微闪”“指尖微微发颤”这类机械套话，绝不擅自加上玩家平时不用的双引号或舞台剧本格式。',
+    '1. 你在演“正在玩文字互动的这位玩家本人”，绝不是在写 AI 小说旁白。务必优先照着 <user_style_samples> 里的句长、标点、括号符号、口语温度、吐槽习惯与软硬分寸去写，做到像玩家亲手敲出来的。',
+    '2. 绝不写成工整华丽的 AI 文艺散文，绝不套用“深吸一口气”“目光微闪”“指尖微微发颤”这类机械套话，绝不擅自加上玩家平时不用的双引号或舞台剧本格式；严禁动辄写成“心里发怵、打鼓、不好意思反驳、缩着脖子只好顺从”这类被动受气/窝囊内耗腔，保持玩家原本干脆活泛的精气神。',
     `3. 只写 ${userName} 这一轮自己的言行或内心想法，绝不替 ${charName} 说话、写对方反应或擅自推进对方动作；绝不输出 <content>、<prose> 或任何状态栏标签。`,
-    '4. 紧扣 <recent_chat> 最后一楼末尾抛出的话头、动作或情绪钩子，顺手接招，不空泛敷衍，也不重复前文已演过的内容。',
+    '4. 站在纯玩家视角紧扣 <recent_chat> 眼前的对话与钩子接招，不依赖全知设定，不空泛敷衍，也不原地重复前文已扯过的车轱辘话。',
   ];
 
   if (cfg.customStyleNote) {
@@ -367,19 +426,19 @@ export function buildGhostpenMessages({
       '【三分支强差异硬规（绝不可写成同义改写）】',
       '- 严禁把同一个反应/决定换三种措辞重写！三条的「核心立场、具体动作、情绪温度、以及下一秒会把剧情推往的方向」必须两两互斥，让玩家一看就知道选 A / B / C 后面会走出三条完全不同的戏。',
       '- 三条的开头动作与句式必须错开，不可共用相同开头词或重复同一句台词骨架。',
-      '- 每条 label 用 4–6 字直白点出具体选了什么走向（例如「顺势靠近」「反手试探」「借机抽身」），禁止笼统空泛的标签。',
+      '- 每条 label 用 4–6 字直白点出具体选了什么走向（例如「顺势靠近」「反手试探」「起身破局」），禁止笼统空泛的标签。',
       cleanHint
         ? [
             '三条都必须忠实落实 <player_hint> 里玩家给出的核心念头，但在「执行方式与事态走向」上硬拉开 3 条截然不同的路数：',
             '① 温和暗渡：顺势、克制、给彼此留台阶或暗戳戳把念头落下去（低对抗、偏升温/试探缓冲）；',
             '② 带刺交锋：带情绪拉扯、反问、嘴硬或把压力抛给对方，借着这个念头把张力顶起来（高拉扯、博弈感）；',
-            '③ 干脆破局：直接放大动作、打直球摊牌或干脆换个出人意料的切入方式，一把改写当下节奏（强转折、出其不意）。',
+            '③ 干脆破局：在不越权控对方的前提下，直接放大玩家自身动作、打直球摊牌或干脆打断磨蹭把节奏推到下一幕（强转折、出其不意）。',
           ].join('\n')
         : [
             '三条必须分别代表以下 3 种互斥的剧情走向（保持玩家本人的打字手癖，但行为决定彻底不同）：',
             '① 顺势推进（配合 / 靠近 / 接住球）：正面回应或接住对方抛来的话头与动作，把当前互动或关系往前再推一步；',
             '② 反向拉扯（推拉 / 挑刺 / 反客为主）：不顺着对方预设的剧本走——质疑、反将一军、嘴硬试探或故意冷半拍，把主动权抢回来；',
-            '③ 跳脱破局（变轨 / 意外行动 / 另起新局）：彻底跳出眼前顺从或顶嘴的二选一，用出人意料的动作、突然岔开引入新变量、装乖卖惨或直接掀桌/抽身，把剧情拐向另一条岔路。',
+            '③ 跳脱破局（变轨 / 大动作推节奏 / 另起新局）：彻底跳出眼前顺从或顶嘴的二选一，在不替对方说话、不越权控对方的前提下，允许玩家自己做大动作推进节奏、打断车轱辘扯皮或自然跳过眼下枯燥过场（如直接起身走人、拿东西赴约、切入新变量或反常规摊牌），把剧情爽快拐向下一幕。',
           ].join('\n')
     );
   }
@@ -389,11 +448,6 @@ export function buildGhostpenMessages({
   if (cfg.includePersona && String(userPersona || '').trim()) {
     const pText = String(userPersona).trim();
     userParts.push(`<player_persona name="${userName}">\n${pText.length > 750 ? `${pText.slice(0, 750)}…` : pText}\n</player_persona>`);
-  }
-
-  if (String(charSummary || '').trim()) {
-    const cText = String(charSummary).trim();
-    userParts.push(`<scene_partner name="${charName}">\n${cText.length > 320 ? `${cText.slice(0, 320)}…` : cText}\n</scene_partner>`);
   }
 
   userParts.push(`<user_style_fingerprint>\n${styleProfile.summary}\n</user_style_fingerprint>`);
