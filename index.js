@@ -97,6 +97,13 @@ function updateSettings(patch) {
   syncTriggerVisibility();
   syncSheetTheme();
   syncExtDrawerCheckbox();
+  try {
+    if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
+      globalThis.dispatchEvent(new CustomEvent('yantai-ghostpen:settings-changed', { detail: next }));
+    }
+  } catch {
+    // ignore event dispatch errors in headless tests
+  }
   return next;
 }
 
@@ -683,6 +690,10 @@ function renderSettingsBody(cfg) {
           <label class="yt-gp-check-inline">
             <input type="checkbox" ${cfg.autoGenerateOnOpen ? 'checked' : ''} data-gp-bool="autoGenerateOnOpen" />
             <span>点开图标时自动生成</span>
+          </label>
+          <label class="yt-gp-check-inline" title="配合 SillyTavern 伴侣：平时单行瘦身，打字时自动展开为上排满宽输入框 ＋ 下排图标行">
+            <input type="checkbox" ${cfg.composerAutoExpand !== false ? 'checked' : ''} data-gp-bool="composerAutoExpand" />
+            <span>打字时输入框满宽展开</span>
           </label>
         </div>
       </div>

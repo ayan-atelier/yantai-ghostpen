@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mode: 'multi', // 'multi' (3 条候选) | 'single' (单条直填)
   autoGenerateOnOpen: false, // 默认点开先不自动生成，方便先留一句方向再点生成
   autoSendOnPick: false, // 点候选卡片后直接发送（躺平模式）
+  composerAutoExpand: true, // 联动 SillyTavern 伴侣：打字时自动切换为上排满宽输入框 + 下排图标行
   triggerPlacement: 'right_send', // 'right_send' (发送键旁) | 'left_send' (菜单键旁) | 'floating' (独立浮标)
   uiTheme: 'follow', // 'follow' (跟随酒馆/伴侣) | 'dark' (独立墨砚深色) | 'light' (独立素纸浅色)
   userSampleCount: 12, // 采样当前聊天最近多少条 User 输入
@@ -92,6 +93,7 @@ export function normalizeSettings(raw = {}) {
     mode,
     autoGenerateOnOpen: Boolean(src.autoGenerateOnOpen),
     autoSendOnPick: Boolean(src.autoSendOnPick),
+    composerAutoExpand: src.composerAutoExpand !== false,
     triggerPlacement,
     uiTheme,
     userSampleCount: clampInt(src.userSampleCount, 3, 24, DEFAULT_SETTINGS.userSampleCount),
