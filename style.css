@@ -78,16 +78,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 40px);
-  height: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 40px);
-  min-width: 32px;
+  align-self: center;
+  width: var(--nt-control, var(--bottomFormBlockSize, 36px));
+  height: var(--nt-control, var(--bottomFormBlockSize, 36px));
+  min-width: 30px;
   padding: 0;
-  margin: 0 2px;
+  margin: 0;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--yt-gp-ink);
-  opacity: 0.76;
+  opacity: 0.8;
   cursor: pointer;
   flex-shrink: 0;
   touch-action: manipulation;
@@ -125,8 +126,8 @@
 }
 
 #yt-gp-trigger.yt-gp-trigger svg {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   display: block;
   pointer-events: none;
 }
